@@ -402,7 +402,237 @@ local function antigravity(data)
   return windows
 end
 
-quota.PROVIDERS = { claude = claude, codex = codex, copilot = copilot, antigravity = antigravity }
+local function amount(value)
+  if type(value) == "string" and value:match("^%s*-?%d+%.?%d*%s*$") then
+    return tonumber(value)
+  end
+  return number(value)
+end
+
+local function first(record, keys, read)
+  for _, key in ipairs(keys) do
+    local value = (read or amount)(record[key])
+    if value then
+      return value
+    end
+  end
+end
+
+local function any_epoch(value)
+  return quota.epoch(amount(value) or value)
+end
+
+local OPENCODE_WINDOWS = {
+  { { "rollingUsage", "rolling" }, "rolling" },
+  { { "weeklyUsage", "weekly" }, "week" },
+  { { "monthlyUsage", "monthly" }, "month" },
+}
+
+local OPENCODE_SPANS = {
+  "windowSeconds",
+  "window_seconds",
+  "cycleSeconds",
+  "cycle_seconds",
+  "durationSeconds",
+  "duration_seconds",
+  "periodSeconds",
+  "period_seconds",
+}
+
+local function opencode(data, at)
+  local usage = object(data.usage)
+  local windows = {}
+  for _, spec in ipairs(OPENCODE_WINDOWS) do
+    local record
+    for _, key in ipairs(spec[1]) do
+      record = record
+        or (type(usage[key]) == "table" and usage[key])
+        or (type(data[key]) == "table" and data[key])
+    end
+    record = object(record)
+    local remaining = first(record, { "percentRemaining", "remainingPercent" })
+    local used = first(record, { "percent", "percentUsed", "usedPercent", "usagePercent" })
+    remaining = remaining
+      or used and 100 - percent(used)
+      or (text(record.status) or ""):lower() == "rate-limited" and 0
+      or nil
+    if remaining then
+      local seconds = first(record, OPENCODE_SPANS)
+      local label = spec[2] == "rolling" and seconds == 18000 and "session" or spec[2]
+      local after = first(record, { "resetInSec", "reset_in_sec" })
+      local resets_at = any_epoch(
+        record.resetsAt or record.resetAt or record.reset_at or record.nextResetTime
+      ) or (after and after >= 0 and after < 1e10 and at and at + math.floor(after)) or nil
+      windows[#windows + 1] = window(label, remaining, resets_at)
+    end
+  end
+  return windows
+end
+
+local MINIMAX_SPANS = { [18000] = "5h", [604800] = "7d" }
+
+local function minimax_span(seconds, prefix)
+  if seconds and seconds > 0 then
+    if MINIMAX_SPANS[seconds] then
+      return MINIMAX_SPANS[seconds]
+    end
+    for _, unit in ipairs({ { 86400, "d" }, { 3600, "h" }, { 60, "m" } }) do
+      if seconds % unit[1] == 0 then
+        return string.format("%d%s", math.floor(seconds / unit[1]), unit[2])
+      end
+    end
+    return string.format("%ds", seconds)
+  end
+  return prefix == "current_weekly" and "weekly" or "current interval"
+end
+
+local MINIMAX_REFUSALS = { [1004] = "auth needed", [2049] = "auth needed", [1002] = "rate limited" }
+
+local function minimax(data)
+  local code = amount(object(data.base_resp).status_code)
+  if code and code ~= 0 then
+    return {}, nil, MINIMAX_REFUSALS[code] or string.format("refused %g", code)
+  end
+  local root = type(data.data) == "table" and data.data or data
+  local balance = amount(root.available_amount)
+  if balance then
+    return {}, string.format("%g balance", balance)
+  end
+  local windows = {}
+  for _, raw in ipairs(object(root.model_remains)) do
+    local row = object(raw)
+    local name = text(row.model_name)
+    for _, prefix in ipairs(name and { "current_interval", "current_weekly" } or {}) do
+      local status = amount(row[prefix .. "_status"])
+      local total = amount(row[prefix .. "_total_count"])
+      local left = amount(row[prefix .. "_usage_count"])
+      local weekly = prefix == "current_weekly"
+      local starts = any_epoch(row[weekly and "weekly_start_time" or "start_time"])
+      local ends = any_epoch(row[weekly and "weekly_end_time" or "end_time"])
+      local remaining = amount(row[prefix .. "_remaining_percent"])
+        or total and left and total > 0 and left >= 0 and left <= total and left / total * 100
+        or status == 2 and 0
+        or nil
+      if remaining and not (status == 3 and total == 0 and left == 0) then
+        local span = minimax_span(starts and ends and ends - starts, prefix)
+        windows[#windows + 1] = window(name .. " " .. span, remaining, ends)
+      end
+    end
+  end
+  return windows
+end
+
+local DEEPSEEK_CURRENCIES = { "USD", "CNY" }
+
+local function deepseek(data)
+  local totals = {}
+  for _, raw in ipairs(object(data.balance_infos)) do
+    local info = object(raw)
+    if text(info.currency) and amount(info.total_balance) then
+      totals[info.currency] = info.total_balance
+    end
+  end
+  for _, currency in ipairs(DEEPSEEK_CURRENCIES) do
+    if totals[currency] then
+      return {}, string.format("%s %s left", totals[currency], currency)
+    end
+  end
+  return {}
+end
+
+local function openrouter(data)
+  local key = object(data.data)
+  if type(data.data) ~= "table" then
+    return {}
+  end
+  local limit, left = number(key.limit), number(key.limit_remaining)
+  if key.limit == nil then
+    return {}, "no spend cap"
+  end
+  if not (limit and limit >= 0 and left) then
+    return {}
+  end
+  local remaining = limit > 0 and 100 - percent(math.max(0, limit - left) / limit * 100)
+    or left <= 0 and 0
+    or nil
+  if not remaining then
+    return {}
+  end
+  return { window("spend cap", remaining, nil, key.limit_reset) }
+end
+
+local function elevenlabs(data, at)
+  local used, limit = number(data.character_count), number(data.character_limit)
+  if not (used and limit and used >= 0 and limit > 0) then
+    return {}
+  end
+  local reset = number(data.next_character_count_reset_unix)
+  local resets_at = reset and reset >= 1e9 and quota.epoch(reset) or nil
+  if resets_at and at and resets_at <= at then
+    return {}
+  end
+  return { window("characters", math.max(0, (limit - used) / limit * 100), resets_at) }
+end
+
+local function commandcode_window(label, raw)
+  local entry = object(raw)
+  local used, cap = number(entry.used), number(entry.cap)
+  if not (used and cap and used >= 0 and cap > 0) then
+    return nil
+  end
+  local reset = entry.resetAt or entry.resetTime or entry.reset_at or entry.reset_time
+  local resets_at = any_epoch(reset)
+  resets_at = resets_at and resets_at >= 1e9 and resets_at or nil
+  return window(label, 100 - percent(used / cap * 100), resets_at)
+end
+
+local function commandcode(data)
+  local root = type(data.data) == "table" and data.data or data
+  local windows = {}
+  local limits = object(root.windowLimits)
+  if limits.limited ~= false then
+    windows[#windows + 1] = commandcode_window("5-hour", limits.fiveHour)
+    windows[#windows + 1] = commandcode_window("week", limits.weekly)
+    local others = {}
+    for key, raw in pairs(limits) do
+      if type(key) == "string" and key ~= "limited" and key ~= "fiveHour" and key ~= "weekly" then
+        others[#others + 1] = { key, raw }
+      end
+    end
+    table.sort(others, function(a, b)
+      return a[1] < b[1]
+    end)
+    for _, other in ipairs(others) do
+      local label = text(object(other[2]).label) or other[1]
+      windows[#windows + 1] = commandcode_window(label, other[2])
+    end
+  end
+  local parts = {}
+  for _, key in ipairs({ "monthlyCredits", "purchasedCredits", "freeCredits" }) do
+    local value = number(root[key])
+    parts[#parts + 1] = value and value >= 0 and value or nil
+  end
+  local total = #parts == 3 and parts[1] + parts[2] + parts[3]
+  local credits = total
+    and string.format(total % 1 == 0 and "%.0f credits" or "%.2f credits", total)
+  return windows, credits or nil
+end
+
+quota.PROVIDERS = {
+  claude = claude,
+  codex = codex,
+  copilot = copilot,
+  antigravity = antigravity,
+  opencode = opencode,
+  minimax = minimax,
+  mimo = function()
+    return {}
+  end,
+  deepseek = deepseek,
+  openrouter = openrouter,
+  elevenlabs = elevenlabs,
+  commandcode = commandcode,
+}
 
 local function keys_of(data)
   local keys = {}
@@ -432,6 +662,10 @@ end
 --- else what went wrong. `at` is when the probe ran, for relative resets.
 function quota.row(provider, status, body, at)
   local row = { provider = provider, account = "default", windows = {}, bindings = {} }
+  if status == "keyonly" then
+    row.status, row.note = "fresh", "no quota API"
+    return row
+  end
   if status ~= "200" then
     row.status = frame_status(status)
     return row
@@ -441,7 +675,16 @@ function quota.row(provider, status, body, at)
     row.status = "unreadable reply"
     return row
   end
-  local windows = quota.PROVIDERS[provider](data, at)
+  local windows, note, refusal = quota.PROVIDERS[provider](data, at)
+  if refusal then
+    row.status = refusal
+    return row
+  end
+  row.note = note
+  if #windows == 0 and note then
+    row.status = "fresh"
+    return row
+  end
   if #windows == 0 then
     row.status = "no quota in: " .. keys_of(data)
     return row
@@ -520,7 +763,7 @@ function quota.parse(answer, now, timeout)
   for _, frame in ipairs(frames) do
     local row = quota.row(frame.provider, frame.status, frame.body, at)
     if aged and row.status == "fresh" then
-      row.status, row.bindings = "stale", {}
+      row.status, row.bindings, row.note = "stale", {}, nil
       for _, w in ipairs(row.windows) do
         w.remaining, w.status, w.binding = nil, "stale", false
       end

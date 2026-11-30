@@ -98,6 +98,67 @@ assert(
   status("copilot", "200", '{"a":1,"b":2,"c":3,"d":4,"e":5}') == "no quota in: a, b, c, d, …"
 )
 
+local opencode = row("opencode", read("tests/fixtures/providers/opencode.json"))
+assert(labels(opencode) == "session=60,week=25,month=90", labels(opencode))
+assert(opencode.windows[3].resets_at == now + 3600)
+local rolling = row("opencode", '{"rolling":{"percent":"10"},"weekly":{"status":"rate-limited"}}')
+assert(labels(rolling) == "rolling=90,week=0", labels(rolling))
+
+local minimax = row("minimax", read("tests/fixtures/providers/minimax.json"))
+assert(labels(minimax) == "MiniMax-M2 5h=80,MiniMax-M2 7d=35", labels(minimax))
+local spent = row(
+  "minimax",
+  '{"model_remains":[{"model_name":"M","current_interval_status":2,"start_time":1796083200,"end_time":1796090400}]}'
+)
+assert(labels(spent) == "M 2h=0", labels(spent))
+assert(status("minimax", "200", '{"base_resp":{"status_code":1002}}') == "rate limited")
+assert(status("minimax", "200", '{"base_resp":{"status_code":7}}') == "refused 7")
+assert(row("minimax", '{"data":{"available_amount":3}}').note == "3 balance")
+
+local deepseek = row("deepseek", read("tests/fixtures/providers/deepseek.json"))
+assert(deepseek.status == "fresh" and deepseek.note == "12.34 USD left", deepseek.note)
+local yuan =
+  row("deepseek", '{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"9"}]}')
+assert(yuan.note == "9 CNY left", yuan.note)
+assert(status("deepseek", "200", '{"is_available":false}') == "no quota in: is_available")
+
+local openrouter = row("openrouter", read("tests/fixtures/providers/openrouter.json"))
+assert(labels(openrouter) == "spend cap=25" and openrouter.windows[1].reset == "monthly")
+assert(row("openrouter", '{"data":{"limit":null}}').note == "no spend cap")
+assert(labels(row("openrouter", '{"data":{"limit":0,"limit_remaining":0}}')) == "spend cap=0")
+assert(
+  status("openrouter", "200", '{"data":{"limit":0,"limit_remaining":3}}') == "no quota in: data"
+)
+
+local elevenlabs = row("elevenlabs", read("tests/fixtures/providers/elevenlabs.json"))
+assert(labels(elevenlabs) == "characters=75", labels(elevenlabs))
+local expired = '{"character_count":1,"character_limit":2,"next_character_count_reset_unix":'
+  .. (now - 1)
+  .. "}"
+assert(#q.row("elevenlabs", "200", expired, now).windows == 0, "a finished cycle is not headroom")
+
+local commandcode = row("commandcode", read("tests/fixtures/providers/commandcode.json"))
+assert(labels(commandcode) == "5-hour=75,week=100", labels(commandcode))
+assert(commandcode.note == "1000 credits" and not commandcode.windows[2].resets_at)
+local partial = row(
+  "commandcode",
+  '{"monthlyCredits":5,"windowLimits":{"burst":{"label":"Burst","used":1,"cap":4}}}'
+)
+assert(labels(partial) == "Burst=75" and partial.note == nil, labels(partial))
+
+local big = '{"monthlyCredits":1234567,"purchasedCredits":0.5,"freeCredits":0}'
+assert(row("commandcode", big).note == "1234567.50 credits", row("commandcode", big).note)
+local opencode_cycle = row("opencode", '{"rolling":{"percent":1,"cycleSeconds":18000}}')
+assert(labels(opencode_cycle) == "session=99", labels(opencode_cycle))
+
+local mimo = q.row("mimo", "keyonly", "", now)
+assert(mimo.status == "fresh" and mimo.note == "no quota API" and #mimo.windows == 0)
+assert(status("mimo", "missing curl") == "curl not found")
+assert(
+  q.parse(done("@@at 1\n@@deepseek 200\n" .. read("tests/fixtures/providers/deepseek.json")), 302).rows[1].note
+    == nil
+)
+
 assert(q.decode(string.rep("[", 33) .. string.rep("]", 33)) == nil)
 assert(q.decode(string.rep("[", 32) .. string.rep("]", 32)) ~= nil)
 
@@ -134,13 +195,27 @@ assert(no_ssh.reason == "exit 127: sh: 1: ssh: not found", no_ssh.reason)
 print("Quota frame and provider tests passed")
 
 local bodies = {}
-for _, name in ipairs({ "claude", "claude-legacy", "codex", "copilot", "antigravity" }) do
+local FIXTURES = {
+  "claude",
+  "claude-legacy",
+  "codex",
+  "copilot",
+  "antigravity",
+  "opencode",
+  "minimax",
+  "deepseek",
+  "openrouter",
+  "elevenlabs",
+  "commandcode",
+  "commandcode-whoami",
+}
+for _, name in ipairs(FIXTURES) do
   bodies[#bodies + 1] =
     { name:match("^[a-z]+"), read("tests/fixtures/providers/" .. name .. ".json") }
 end
 local POOL = { "{", "}", "[", "]", '"', ",", ":", "-1", "1e999", "null", "true", "\0", "é", "\\u" }
 local function mutate(s)
-  local cut = math.random(1, #s)
+  local cut = math.random(1, math.max(1, #s))
   local pick = math.random(1, 4)
   if pick == 1 then
     return s:sub(1, cut)
@@ -162,7 +237,7 @@ for _ = 1, 400 do
     for _ = 1, math.random(1, 3) do
       mutated = mutate(mutated)
     end
-    for _, provider in ipairs({ body[1], "claude", "codex", "copilot", "antigravity" }) do
+    for provider in pairs(q.PROVIDERS) do
       local ok, result = pcall(q.row, provider, "200", mutated, now)
       assert(ok, provider .. " raised on " .. mutated .. ": " .. tostring(result))
       assert(type(result.status) == "string", "no status for " .. mutated)

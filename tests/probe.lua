@@ -63,6 +63,18 @@ local SECRETS = {
   copilot = "fixture-copilot-apps-SECRET",
   gh = "fixture-gh-hosts-SECRET",
   csrf = "fixture-agy-csrf-SECRET",
+  opencode = "fixture-opencode-go-SECRET",
+  minimax = "fixture-minimax-pi-SECRET",
+  minimax_cli = "fixture-minimax-oauth-SECRET",
+  minimax_balance = "sk-api-fixture-minimax-SECRET",
+  mimo = "fixture-mimo-env-SECRET",
+  deepseek = "fixture-deepseek-env-SECRET",
+  deepseek_pi = "fixture-deepseek-pi-SECRET",
+  openrouter = "fixture-openrouter-pi-SECRET",
+  openrouter_env = "fixture-openrouter-env-SECRET",
+  elevenlabs = "fixture-elevenlabs-env-SECRET",
+  commandcode = "fixture-commandcode-cli-SECRET",
+  commandcode_pi = "fixture-commandcode-pi-SECRET",
 }
 
 local LINKED_TOOLS = {
@@ -93,6 +105,15 @@ case $url in
   https://chatgpt.com/backend-api/wham/usage) key=codex-wham ;;
   https://chatgpt.com/backend-api/codex/usage) key=codex-usage ;;
   https://api.github.com/copilot_internal/user) key=copilot ;;
+  https://opencode.ai/zen/go/v1/usage) key=opencode ;;
+  https://api.minimax.io/v1/token_plan/remains) key=minimax ;;
+  https://api.minimax.io/account/query_balance) key=minimax-balance ;;
+  https://api.minimaxi.com/v1/token_plan/remains) key=minimax-cn ;;
+  https://api.deepseek.com/user/balance) key=deepseek ;;
+  https://openrouter.ai/api/v1/key) key=openrouter ;;
+  https://api.elevenlabs.io/v1/user/subscription) key=elevenlabs ;;
+  "https://api.commandcode.ai/alpha/whoami?limits=1") key=commandcode-whoami ;;
+  https://api.commandcode.ai/alpha/billing/credits*) key=commandcode ;;
   https://127.0.0.1:*) key=agy-https ;;
   http://127.0.0.1:*) key=agy-http ;;
   *) key=unknown ;;
@@ -405,6 +426,216 @@ assert(not read(second.log .. "/copilot.config"):find("other-host", 1, true), "w
 expect(rows.antigravity, "Gemini 5-hour=75.0,Gemini weekly=50.0,Claude/GPT weekly=100.0", "http")
 print("Second credential sources and fallback endpoints read")
 
+local PI_AUTH = '{"anthropic":{"type":"oauth","access":"pi-anthropic","refresh":"r"},'
+  .. '"minimax":{"type":"api_key","key":"'
+  .. SECRETS.minimax
+  .. '"},"openrouter":{"type":"api_key","key":"'
+  .. SECRETS.openrouter
+  .. '"},"deepseek":{"type":"api_key","key":"!op read deepseek"},'
+  .. '"commandcode":{"type":"api_key","key":"$COMMANDCODE"}}'
+local OPENCODE_AUTH = '{"anthropic":{"type":"api","key":"oc-anthropic"},"opencode-go":{"type":"api","key":"'
+  .. SECRETS.opencode
+  .. '"},"zai":{"type":"api","key":"oc-zai"}}'
+
+local more = scenario("more", {
+  env = {
+    MIMO_API_KEY = SECRETS.mimo,
+    DEEPSEEK_API_KEY = SECRETS.deepseek,
+    ELEVENLABS_API_KEY = SECRETS.elevenlabs,
+  },
+  files = {
+    [".pi/agent/auth.json"] = PI_AUTH,
+    [".local/share/opencode/auth.json"] = OPENCODE_AUTH,
+    [".commandcode/auth.json"] = '{"apiKey":"' .. SECRETS.commandcode .. '","user":"dev"}',
+  },
+  serve = {
+    opencode = "opencode.json",
+    minimax = "minimax.json",
+    deepseek = "deepseek.json",
+    openrouter = "openrouter.json",
+    elevenlabs = "elevenlabs.json",
+    ["commandcode-whoami"] = "commandcode-whoami.json",
+    commandcode = "commandcode.json",
+  },
+})
+answer = kernel_run(asked.quota.program, more)
+assert(answer.status == 0, "probe failed: " .. answer.stderr)
+assert_no_secret(more, answer)
+reading = quota.parse(answer, os.time(), 30)
+rows = rows_by_provider(reading)
+local at = reading.generated_at
+expect(rows.opencode, "session=60.0,week=25.0,month=90.0", "opencode")
+assert(rows.opencode.windows[1].resets_at == iso("2026-12-01T05:00:00Z"), "opencode reset")
+assert(rows.opencode.windows[2].resets_at == 1796601600, "opencode epoch reset")
+assert(rows.opencode.windows[3].resets_at == at + 3600, "opencode relative reset")
+expect(rows.minimax, "MiniMax-M2 5h=80.0,MiniMax-M2 7d=35.0", "minimax")
+assert(rows.minimax.windows[1].resets_at == 1796101200, "minimax reset in ms")
+expect(rows.deepseek, "", "deepseek")
+assert(rows.deepseek.note == "12.34 USD left", "deepseek note: " .. tostring(rows.deepseek.note))
+expect(rows.openrouter, "spend cap=25.0", "openrouter")
+assert(rows.openrouter.windows[1].reset == "monthly", "openrouter reset text")
+expect(rows.elevenlabs, "characters=75.0", "elevenlabs")
+assert(rows.elevenlabs.windows[1].resets_at == 1798761600, "elevenlabs reset")
+expect(rows.commandcode, "5-hour=75.0,week=100.0", "commandcode")
+assert(rows.commandcode.windows[1].resets_at == 1796101200, "commandcode reset")
+assert(not rows.commandcode.windows[2].resets_at, "an unused window has no reset")
+assert(rows.commandcode.note == "1000 credits", "commandcode: " .. tostring(rows.commandcode.note))
+expect(rows.mimo, "", "mimo")
+assert(rows.mimo.note == "no quota API", "mimo note: " .. tostring(rows.mimo.note))
+local function sent(s, key, want)
+  assert(read(s.log .. "/" .. key .. ".config"):find(want, 1, true), key .. " did not send its key")
+end
+sent(more, "opencode", "Bearer " .. SECRETS.opencode .. '"')
+sent(more, "minimax", "Bearer " .. SECRETS.minimax .. '"')
+sent(more, "deepseek", "Bearer " .. SECRETS.deepseek .. '"')
+sent(more, "openrouter", "Bearer " .. SECRETS.openrouter .. '"')
+sent(more, "elevenlabs", "xi-api-key: " .. SECRETS.elevenlabs .. '"')
+sent(more, "commandcode-whoami", "Bearer " .. SECRETS.commandcode .. '"')
+sent(more, "commandcode", "Bearer " .. SECRETS.commandcode .. '"')
+assert(not read(more.log .. "/elevenlabs.config"):find("Authorization", 1, true), "xi only")
+assert(read(more.log .. "/argv"):find("credits?orgId=org_fixture_9", 1, true), "org credits")
+assert(not read(more.log .. "/calls"):find("mimo", 1, true), "MiMo has no quota API to call")
+thurbox.runs.quota = answer
+screen = render(pane)
+for _, want in ipairs({ "opencode", "MiniMax-M2 5h", "12.34 USD left", "spend cap", "1000 credits" }) do
+  assert(screen:find(want, 1, true), "screen lacks " .. want .. ":\n" .. screen)
+end
+assert(screen:find("no quota API", 1, true), "MiMo's key is not shown:\n" .. screen)
+print("OpenCode Go, MiniMax, MiMo, DeepSeek, OpenRouter, ElevenLabs and Command Code read")
+
+local more_second = scenario("more-second", {
+  env = {
+    PI_CODING_AGENT_DIR = "~/pi",
+    OPENROUTER_API_KEY = SECRETS.openrouter_env,
+    MINIMAX_API_KEY = "!not a literal key",
+    COMMAND_CODE_API_KEY = "fixture-commandcode-env-loses",
+  },
+  files = {
+    ["pi/auth.json"] = '{"deepseek":{"type":"api_key","key":"'
+      .. SECRETS.deepseek_pi
+      .. '"},"openrouter":{"type":"api_key","key":"pi-openrouter-loses"},'
+      .. '"commandcode":{"type":"oauth","access":"'
+      .. SECRETS.commandcode_pi
+      .. '","refresh":"r","expires":1}}',
+    [".mmx/config.json"] = '{"region":"cn","oauth":{"access_token":"'
+      .. SECRETS.minimax_cli
+      .. '","refresh_token":"r"},"api_key":"mmx-key-loses"}',
+    [".local/share/opencode/auth.json"] = '{"opencode":{"type":"api","key":"'
+      .. SECRETS.opencode
+      .. '"}}',
+  },
+  serve = {
+    opencode = "opencode.json",
+    ["minimax-cn"] = "minimax.json",
+    deepseek = "deepseek.json",
+    openrouter = { 200, '{"data":{"label":"k","limit":null,"limit_remaining":null}}' },
+    ["commandcode-whoami"] = { 200, '{"data":{"id":"user_1"}}' },
+    commandcode = { 200, '{"data":{"windowLimits":{"limited":false}}}' },
+  },
+})
+answer = kernel_run(asked.quota.program, more_second)
+assert_no_secret(more_second, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+expect(rows.opencode, "session=60.0,week=25.0,month=90.0", "opencode entry")
+expect(rows.minimax, "MiniMax-M2 5h=80.0,MiniMax-M2 7d=35.0", "minimax cn")
+sent(more_second, "minimax-cn", "Bearer " .. SECRETS.minimax_cli .. '"')
+sent(more_second, "deepseek", "Bearer " .. SECRETS.deepseek_pi .. '"')
+sent(more_second, "openrouter", "Bearer " .. SECRETS.openrouter_env .. '"')
+sent(more_second, "commandcode", "Bearer " .. SECRETS.commandcode_pi .. '"')
+assert(rows.openrouter.status == "fresh" and rows.openrouter.note == "no spend cap", "unlimited")
+assert(rows.commandcode.status == "no quota in: data", "credits: " .. rows.commandcode.status)
+assert(read(more_second.log .. "/argv"):find("billing/credits\n", 1, true), "no org, no orgId")
+print("Second key sources: env over pi, pi over files, PI_CODING_AGENT_DIR, the China host")
+
+local lookups = scenario("lookups", {
+  env = { DEEPSEEK_API_KEY = "   ", ELEVENLABS_API_KEY = "bad\tkey" },
+  files = {
+    [".pi/agent/auth.json"] = '{"minimax":{"type":"oauth","accessToken":"'
+      .. SECRETS.minimax
+      .. '"},"xiaomi":{"type":"api_key","token":"not-a-mimo-key"}}',
+    [".mmx/config.json"] = '{"oauth":{"access_token":"mmx-oauth-unused"},"oauth_meta":{}}',
+    [".commandcode/auth.json"] = '{"apiKey":"' .. SECRETS.commandcode .. '"}',
+  },
+  serve = {
+    minimax = "minimax.json",
+    ["commandcode-whoami"] = {
+      200,
+      '{"data":{"org":{"plan":{"id":"plan_1"},"id":"org_x"},"memberships":[{"org":{"id":"org_other"}}]}}',
+    },
+    commandcode = "commandcode.json",
+  },
+})
+answer = kernel_run(asked.quota.program, lookups)
+assert_no_secret(lookups, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+sent(lookups, "minimax", "Bearer " .. SECRETS.minimax .. '"')
+assert(read(lookups.log .. "/argv"):find("credits?orgId=org_x\n", 1, true), "top-level org id")
+assert(not rows.deepseek and not rows.elevenlabs, "a blank or control-byte key is no key")
+assert(not rows.mimo, "MiMo reads only a Pi key field")
+print("Key lookups take the first entry, its own fields, and skip blank keys")
+
+local mmx = scenario("mmx", {
+  files = {
+    [".pi/agent/auth.json"] = '{"xiaomi":{"type":"oauth","key":"not-an-api-key"}}',
+    [".mmx/config.json"] = '{"oauth":{"access_token":"'
+      .. SECRETS.minimax_cli
+      .. '"},"oauth_meta":{},"region":"CN","base_url":"https://api.minimax.io"}',
+  },
+  serve = { minimax = "minimax.json" },
+})
+answer = kernel_run(asked.quota.program, mmx)
+assert_no_secret(mmx, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+sent(mmx, "minimax", "Bearer " .. SECRETS.minimax_cli .. '"')
+assert(not rows.mimo, "a MiMo Pi entry must be an api_key")
+local cn = scenario("mmx-cn", {
+  files = { [".mmx/config.json"] = '{"region":"Cn","api_key":"' .. SECRETS.minimax_cli .. '"}' },
+  serve = { ["minimax-cn"] = "minimax.json" },
+})
+answer = kernel_run(asked.quota.program, cn)
+sent(cn, "minimax-cn", "Bearer " .. SECRETS.minimax_cli .. '"')
+print("MiniMax CLI config: its own oauth token, base_url over region, region in any case")
+
+local balance = scenario("balance", {
+  env = { MINIMAX_API_KEY = SECRETS.minimax_balance },
+  serve = { ["minimax-balance"] = { 200, '{"data":{"available_amount":"42.5"}}' } },
+})
+answer = kernel_run(asked.quota.program, balance)
+assert_no_secret(balance, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+assert(rows.minimax.note == "42.5 balance", "minimax balance: " .. tostring(rows.minimax.note))
+
+local refused = scenario("refused", {
+  env = {
+    DEEPSEEK_API_KEY = SECRETS.deepseek,
+    ELEVENLABS_API_KEY = SECRETS.elevenlabs,
+    OPENROUTER_API_KEY = SECRETS.openrouter,
+    MINIMAX_API_KEY = SECRETS.minimax,
+    COMMANDCODE_API_KEY = SECRETS.commandcode,
+  },
+  files = { [".local/share/opencode/auth.json"] = OPENCODE_AUTH },
+  serve = {
+    deepseek = { 401, '{"error":{"message":"Authentication Fails"}}' },
+    elevenlabs = { 403, '{"detail":{"status":"missing_permissions"}}' },
+    openrouter = { 500, "oops" },
+    minimax = { 200, '{"base_resp":{"status_code":1004,"status_msg":"login fail"}}' },
+    ["commandcode-whoami"] = { 401, "{}" },
+    opencode = { 200, '{"plan":"free","usage":{}}' },
+  },
+})
+answer = kernel_run(asked.quota.program, refused)
+assert_no_secret(refused, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+assert(rows.deepseek.status == "auth needed", "401: " .. rows.deepseek.status)
+assert(rows.elevenlabs.status == "auth needed", "403: " .. rows.elevenlabs.status)
+assert(rows.openrouter.status == "http 500", "500: " .. rows.openrouter.status)
+assert(rows.minimax.status == "auth needed", "1004: " .. rows.minimax.status)
+assert(rows.commandcode.status == "auth needed", "whoami 401: " .. rows.commandcode.status)
+assert(not read(refused.log .. "/calls"):find("commandcode\n", 1, true), "credits after a 401")
+assert(rows.opencode.status == "no quota in: plan, usage", "keys: " .. rows.opencode.status)
+assert(not rows.mimo, "no MiMo key, no MiMo row")
+print("New providers: auth needed, http N and the keys found")
+
 local hostile = scenario("hostile", {
   env = { CLAUDE_CODE_OAUTH_TOKEN = 'ab"cd\\ef' },
   files = { [".codex/auth.json"] = CODEX_FILE, [".config/github-copilot/apps.json"] = COPILOT_FILE },
@@ -494,11 +725,17 @@ assert(render(pane):find("no configured providers", 1, true), "empty state")
 
 local nocurl = scenario("nocurl", {
   curl = false,
-  files = { [".claude/.credentials.json"] = CLAUDE_FILE },
+  env = { DEEPSEEK_API_KEY = SECRETS.deepseek },
+  files = {
+    [".claude/.credentials.json"] = CLAUDE_FILE,
+    [".commandcode/auth.json"] = '{"apiKey":"' .. SECRETS.commandcode .. '"}',
+  },
 })
 answer = kernel_run(asked.quota.program, nocurl)
 rows = rows_by_provider(quota.parse(answer, os.time(), 30))
 assert(rows.claude.status == "curl not found", "no curl: " .. tostring(rows.claude.status))
+assert(rows.deepseek.status == "curl not found", "no curl: " .. tostring(rows.deepseek.status))
+assert(rows.commandcode.status == "curl not found", "no curl: " .. rows.commandcode.status)
 print("No credential omits the provider; a missing curl is named")
 
 local fake_ssh = scratch .. "/sshbin"

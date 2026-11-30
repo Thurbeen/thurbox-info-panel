@@ -992,8 +992,7 @@ local function push_quota(rows, width, reading, titles, state)
   local edge = one_line and number_end + QUOTA_RESET or number_end
 
   for _, row in ipairs(reading.rows) do
-    -- The name line, with what is wrong with the subscription as a whole.
-    local note = row.status ~= "fresh" and row.status or nil
+    local note = row.status ~= "fresh" and row.status or row.note
     local name = widgets.truncate(account_label(row), math.max(1, inner - #INDENT))
     local note_style = { fg = row.status == "fresh" and theme.muted or theme.warn }
     local name_line = { { text = INDENT .. name, style = { fg = theme.text, bold = true } } }

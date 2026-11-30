@@ -1,9 +1,10 @@
 --- The POSIX sh program that reads each provider's quota on one machine. It
 --- prints `@@at <epoch>`, then one `@@<provider> <status>` frame per provider
 --- with a credential, followed by the provider's response body. The status is
---- the HTTP code, or `missing <tool>`. Tokens reach curl only on its standard
---- input (`-K -`), never in an argument. Holds no single quote, so it can travel
---- single-quoted to another machine.
+--- the HTTP code, `missing <tool>`, or `keyonly` for a key whose provider has
+--- no quota API. Tokens reach curl only on its standard input (`-K -`), never
+--- in an argument. Holds no single quote, so it can travel single-quoted to
+--- another machine.
 return [==[
 has() { command -v "$1" >/dev/null 2>&1; }
 within() { tr -d "\n\r" | sed -n "s/.*\"$1/\"$1/p"; }
@@ -12,6 +13,45 @@ field() {
     | sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1
 }
 frame() { printf "@@%s %s\n:%s\n" "$1" "$2" "$3"; }
+entry() {
+  tr -d "\n\r" | sed -n "s/\"$1\"[[:space:]]*:[[:space:]]*{/@@entry@@/; s/.*@@entry@@//p" \
+    | sed -e :a -e "s/{[^{}]*}//" -e ta -e "s/}.*//"
+}
+literal() {
+  case $1 in
+    !* | *\$* | *[![:print:]]*) ;;
+    *[![:space:]]*) printf "%s" "$1" ;;
+  esac
+}
+first_key() {
+  for name in "$@"; do
+    key=$(literal "$(printf "%s" "$entry" | field "$name")")
+    if [ -n "$key" ]; then
+      printf "%s" "$key"
+      return 0
+    fi
+  done
+}
+entry_key() {
+  [ -r "$2" ] || return 0
+  entry=$(entry "$1" < "$2")
+  shift 2
+  if [ $# -eq 0 ]; then set -- key apiKey api_key access token; fi
+  first_key "$@"
+}
+case ${PI_CODING_AGENT_DIR:-} in
+  "") pi_file=$HOME/.pi/agent/auth.json ;;
+  "~") pi_file=$HOME/auth.json ;;
+  "~/"*) pi_file=$HOME/${PI_CODING_AGENT_DIR#"~/"}/auth.json ;;
+  *) pi_file=$PI_CODING_AGENT_DIR/auth.json ;;
+esac
+env_or_pi() {
+  key=$(literal "$1")
+  name=$2
+  shift 2
+  [ -n "$key" ] || key=$(entry_key "$name" "$pi_file" "$@")
+  printf "%s" "$key"
+}
 header() {
   case $1 in *[![:print:]]*) return 0 ;; esac
   printf "header = \"%s\"\n" "$(printf "%s" "$1" | sed "s/[\\\\\"]/\\\\&/g")"
@@ -147,8 +187,114 @@ antigravity() {
   fi
 }
 
+bearer_config() {
+  header "Authorization: Bearer $1"
+  header "Accept: application/json"
+}
+
+opencode_file=${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json
+opencode_token=$(entry_key opencode-go "$opencode_file")
+[ -n "$opencode_token" ] || opencode_token=$(entry_key opencode "$opencode_file")
+opencode_config() { bearer_config "$opencode_token"; }
+opencode() {
+  [ -n "$opencode_token" ] || return 0
+  send opencode opencode_config 8 https://opencode.ai/zen/go/v1/usage
+}
+
+minimax_base=https://api.minimax.io
+case ${MINIMAX_BASE_URL:-} in https://api.minimaxi.com | https://api.minimaxi.com/*) minimax_base=https://api.minimaxi.com ;; esac
+minimax_token=$(env_or_pi "${MINIMAX_API_KEY:-}" minimax key apiKey api_key access accessToken)
+mmx_file=${MMX_CONFIG_DIR:-$HOME/.mmx}/config.json
+if [ -z "$minimax_token" ] && [ -r "$mmx_file" ]; then
+  minimax_token=$(literal "$(entry oauth < "$mmx_file" | field access_token)")
+  [ -n "$minimax_token" ] || minimax_token=$(literal "$(field api_key < "$mmx_file")")
+  mmx_base=$(field base_url < "$mmx_file")
+  [ -n "$mmx_base" ] || mmx_base=$(entry oauth < "$mmx_file" | field resource_url)
+  case $mmx_base:$(field region < "$mmx_file" | tr A-Z a-z) in
+    https://api.minimaxi.com* | :cn) minimax_base=https://api.minimaxi.com ;;
+    https://api.minimax.io*) minimax_base=https://api.minimax.io ;;
+  esac
+fi
+minimax_config() { bearer_config "$minimax_token"; }
+minimax() {
+  [ -n "$minimax_token" ] || return 0
+  case $minimax_token in
+    sk-api-*) send minimax minimax_config 8 "$minimax_base/account/query_balance" ;;
+    *) send minimax minimax_config 8 "$minimax_base/v1/token_plan/remains" ;;
+  esac
+}
+
+mimo_pi_key() {
+  key=$(entry_key "$1" "$pi_file" key)
+  if [ "$(printf "%s" "$entry" | field type)" = api_key ]; then printf "%s" "$key"; fi
+}
+mimo_token=$(literal "${MIMO_API_KEY:-}")
+for mimo_entry in xiaomi xiaomi-token-plan-sgp xiaomi-token-plan-cn xiaomi-token-plan-ams; do
+  [ -n "$mimo_token" ] || mimo_token=$(mimo_pi_key "$mimo_entry")
+done
+mimo() {
+  [ -n "$mimo_token" ] || return 0
+  frame mimo keyonly ""
+}
+
+deepseek_token=$(env_or_pi "${DEEPSEEK_API_KEY:-}" deepseek)
+deepseek_config() { bearer_config "$deepseek_token"; }
+deepseek() {
+  [ -n "$deepseek_token" ] || return 0
+  send deepseek deepseek_config 8 https://api.deepseek.com/user/balance
+}
+
+openrouter_token=$(env_or_pi "${OPENROUTER_API_KEY:-}" openrouter)
+openrouter_config() { bearer_config "$openrouter_token"; }
+openrouter() {
+  [ -n "$openrouter_token" ] || return 0
+  send openrouter openrouter_config 8 https://openrouter.ai/api/v1/key
+}
+
+elevenlabs_token=$(literal "${ELEVENLABS_API_KEY:-}")
+elevenlabs_config() {
+  header "xi-api-key: $elevenlabs_token"
+  header "Accept: application/json"
+}
+elevenlabs() {
+  [ -n "$elevenlabs_token" ] || return 0
+  send elevenlabs elevenlabs_config 8 https://api.elevenlabs.io/v1/user/subscription
+}
+
+commandcode_token=$(entry_key commandcode "$pi_file" key access)
+[ -n "$commandcode_token" ] || commandcode_token=$(literal "${COMMAND_CODE_API_KEY:-}")
+[ -n "$commandcode_token" ] || commandcode_token=$(literal "${COMMANDCODE_API_KEY:-}")
+if [ -z "$commandcode_token" ] && [ -r "$HOME/.commandcode/auth.json" ]; then
+  commandcode_token=$(literal "$(field apiKey < "$HOME/.commandcode/auth.json")")
+fi
+omp_file=$HOME/.omp/agent/auth.json
+[ -n "$commandcode_token" ] || commandcode_token=$(entry_key commandcode "$omp_file" key access apiKey)
+[ -n "$commandcode_token" ] || commandcode_token=$(entry_key command-code "$omp_file" key access apiKey)
+commandcode_config() { bearer_config "$commandcode_token"; }
+commandcode() {
+  [ -n "$commandcode_token" ] || return 0
+  if ! has curl; then
+    frame commandcode "missing curl" ""
+    return 0
+  fi
+  fetch commandcode_config 5 "https://api.commandcode.ai/alpha/whoami?limits=1"
+  if [ "$code" != 200 ]; then
+    frame commandcode "$code" "$body"
+    return 0
+  fi
+  org=$(printf "%s" "$body" | entry org | field id)
+  [ -n "$org" ] || org=$(printf "%s" "$body" | entry organization | field id)
+  org=$(printf "%s" "$org" | tr -cd "A-Za-z0-9_-")
+  if [ -n "$org" ]; then
+    fetch commandcode_config 5 "https://api.commandcode.ai/alpha/billing/credits?orgId=$org"
+  else
+    fetch commandcode_config 5 https://api.commandcode.ai/alpha/billing/credits
+  fi
+  frame commandcode "$code" "$body"
+}
+
 umask 077
-readers="claude codex copilot antigravity"
+readers="claude codex copilot opencode minimax mimo deepseek openrouter elevenlabs commandcode antigravity"
 answers=$(mktemp -d 2>/dev/null) || {
   answers=${TMPDIR:-/tmp}/quota-probe.$$
   mkdir -m 700 "$answers" 2>/dev/null || answers=

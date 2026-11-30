@@ -66,6 +66,19 @@ A pending fetch shows **loading**.
 | Codex | `${CODEX_HOME:-~/.codex}/auth.json` | `chatgpt.com/backend-api/wham/usage`, then `codex/usage` |
 | Copilot | `~/.config/github-copilot/apps.json`, then the `github.com` token in gh's `hosts.yml` (gh keeps it there only when its keyring is off) | `api.github.com/copilot_internal/user` |
 | Antigravity | the running language server's port and CSRF token | its `RetrieveUserQuotaSummary`, on 127.0.0.1 |
+| OpenCode Go | the `opencode-go`, then `opencode` entry of `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` | `opencode.ai/zen/go/v1/usage` |
+| MiniMax | `MINIMAX_API_KEY`, Pi's `minimax` entry, `${MMX_CONFIG_DIR:-~/.mmx}/config.json` | `api.minimax.io/v1/token_plan/remains` (`api.minimaxi.com` for region `cn`); `/account/query_balance` for an `sk-api-` key |
+| MiMo | `MIMO_API_KEY`, Pi's `xiaomi` and `xiaomi-token-plan-*` entries | none: MiMo has no quota API, so the row says **no quota API** |
+| DeepSeek | `DEEPSEEK_API_KEY`, Pi's `deepseek` entry | `api.deepseek.com/user/balance` |
+| OpenRouter | `OPENROUTER_API_KEY`, Pi's `openrouter` entry | `openrouter.ai/api/v1/key` |
+| ElevenLabs | `ELEVENLABS_API_KEY` | `api.elevenlabs.io/v1/user/subscription`, with `xi-api-key` |
+| Command Code | Pi's `commandcode` entry, `COMMAND_CODE_API_KEY`, `COMMANDCODE_API_KEY`, `~/.commandcode/auth.json`, `~/.omp/agent/auth.json` | `api.commandcode.ai/alpha/whoami`, then `alpha/billing/credits` for its org |
+
+Pi's store is `${PI_CODING_AGENT_DIR:-~/.pi/agent}/auth.json`. A key that starts
+with `!` or holds `$` is a command or a variable for Pi to expand, so the panel
+skips it. A balance with no window (DeepSeek, a MiniMax balance key, Command
+Code's credits, an OpenRouter key with no spend cap) shows beside the provider's
+name, as in `deepseek  12.34 USD left`.
 
 Thurbox runs the panel's program with `sh -c`. The program is one POSIX sh
 script, `lib/probe.lua`: it finds each credential, calls the provider, and
@@ -125,7 +138,8 @@ its language server is not running. Otherwise its name line says what went wrong
 
 | State | Meaning |
 | --- | --- |
-| **auth needed** | the provider answered 401 or 403 |
+| **auth needed** | the provider answered 401 or 403, or MiniMax its login error |
+| **rate limited**, **refused N** | MiniMax answered with another error code |
 | **curl not found** | the machine has no `curl` |
 | **unreachable** | no connection within 4 seconds, or no full answer in time (8 seconds; 5 per Codex endpoint; 8 seconds for all Antigravity ports) |
 | **http 500** | any other HTTP status |
