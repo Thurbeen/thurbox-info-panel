@@ -592,7 +592,13 @@ muse_record() {
   printf "%s %s\n%s\n" "$now" "$seen" "$1" > "$muse_ledger.$$" 2>/dev/null \
     && mv "$muse_ledger.$$" "$muse_ledger" 2>/dev/null
 }
-muse_lock() { (set -C && printf "%s\n" "$now" > "$muse_ledger.lock") 2>/dev/null; }
+muse_lock() {
+  printf "%s\n" "$now" > "$muse_ledger.lock.$$" 2>/dev/null || return 1
+  ln "$muse_ledger.lock.$$" "$muse_ledger.lock" 2>/dev/null
+  locked=$?
+  rm -f "$muse_ledger.lock.$$"
+  return "$locked"
+}
 muse_claim() {
   if ! muse_lock; then
     held=

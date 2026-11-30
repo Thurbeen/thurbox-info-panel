@@ -103,6 +103,7 @@ local LINKED_TOOLS = {
   "mkdir",
   "mv",
   "cksum",
+  "ln",
 }
 
 local STUB_CURL = [=[#!/bin/sh
@@ -845,6 +846,8 @@ sent(tools_second, "devin", '\\"apiKey\\":\\"' .. SECRETS.devin_file .. '\\"')
 assert(rows.muse.status == "auth needed", "muse 401: " .. rows.muse.status)
 assert(rows.higgsfield.status == "auth needed", "higgsfield: " .. rows.higgsfield.status)
 assert(rows.alibaba.status == "exit 2", "bl: " .. rows.alibaba.status)
+local _, status_runs = read(tools_second.log .. "/calls"):gsub("higgsfield%-account%-status\n", "")
+assert(status_runs == 1, "higgsfield account status ran " .. status_runs .. " times")
 assert(
   not read(tools_second.log .. "/calls"):find("transactions", 1, true),
   "after a failed status"
@@ -906,6 +909,17 @@ answer = kernel_run(asked.quota.program, held)
 rows = rows_by_provider(quota.parse(answer, os.time(), 30))
 assert(rows.muse.status == "read deferred", "held lock: " .. rows.muse.status)
 assert(read(held.log .. "/calls") == "", "Muse was asked while another read held the lock")
+local corrupt = scenario("muse-corrupt", {
+  env = { META_API_KEY = SECRETS.muse },
+  files = { [".cache/thurbox-info-panel/muse.lock"] = "" },
+  serve = { muse = "muse.json" },
+})
+answer = kernel_run(asked.quota.program, corrupt)
+expect(
+  rows_by_provider(quota.parse(answer, os.time(), 30)).muse,
+  "session=75.0,week=39.5",
+  "corrupt"
+)
 local stale = scenario("muse-stale", {
   env = { META_API_KEY = SECRETS.muse },
   files = { [".cache/thurbox-info-panel/muse.lock"] = "1\n" },
@@ -914,6 +928,10 @@ local stale = scenario("muse-stale", {
 answer = kernel_run(asked.quota.program, stale)
 assert_no_secret(stale, answer)
 expect(rows_by_provider(quota.parse(answer, os.time(), 30)).muse, "session=75.0,week=39.5", "stale")
+assert(
+  not io.open(stale.home .. "/.cache/thurbox-info-panel/muse.lock"),
+  "the Muse lock was left behind"
+)
 print("Kimi Code .com region, a hung CLI, Muse 403 and its read lock")
 
 local hostile = scenario("hostile", {
