@@ -42,69 +42,76 @@ selected light or dark palette.
 
 ### Account quotas
 
-Install [quota-axi](https://github.com/kunchenguid/quota-axi), **0.1.58 or later**
-(Node.js 22.19 or later). On Windows, use native Node.js and npm:
+The panel reads each provider's quota itself, with `curl` and the credentials
+the provider's own tools already saved. Nothing else needs installing. To refresh
+once a minute, add the companion extension:
 
 ```sh
-npm install -g quota-axi
 thurbox-cli extension install git+https://github.com/Thurbeen/thurbox-info-panel
 ```
 
-The companion extension registers one cron automation, once a minute. Its
-Node.js script asks each running local interface to refresh; no resident process
-or additional quota cache is created. Without the extension, F2 and the command
-palette's **refresh account quotas on all hosts** still refresh the panel.
+The extension registers one cron automation, once a minute. Its Node.js script
+asks each running local interface to refresh; no resident process or quota cache
+is created. Without the extension, F2 and the command palette's **refresh
+account quotas on all hosts** still refresh the panel.
 
 **Grant run once:** `Ctrl+,` → `]` (Interface) → select the info-panel file →
 `t`. Until you grant it, the panel says **trust run in Interface settings** and
 executes nothing. After granting, press F2 twice or use the refresh command.
 A pending fetch shows **loading**.
 
-Thurbox runs mod programs with `sh -c` and its own PATH, which rarely holds a
-Node version manager's globals (fnm, nvm, volta). So the panel looks for
-quota-axi the way your shell does: on PATH first, then through `$SHELL` as a
-login shell (`-lc`), then as an interactive one (`-ilc`), and runs it beside the
-`node` it was installed with. Only when all three fail does it say **quota-axi
-not found on PATH, nor by <shell> as a login or interactive shell ·
-npm install -g quota-axi**. Any other failure says what failed instead.
+| Provider | Credential, first found wins | Endpoint |
+| --- | --- | --- |
+| Claude | `CLAUDE_CODE_OAUTH_TOKEN`, `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json`, the macOS Keychain item | `api.anthropic.com/api/oauth/usage` |
+| Codex | `${CODEX_HOME:-~/.codex}/auth.json` | `chatgpt.com/backend-api/wham/usage`, then `codex/usage` |
+| Copilot | `~/.config/github-copilot/apps.json`, then the `github.com` token in gh's `hosts.yml` (gh keeps it there only when its keyring is off) | `api.github.com/copilot_internal/user` |
+| Antigravity | the running language server's port and CSRF token | its `RetrieveUserQuotaSummary`, on 127.0.0.1 |
+
+Thurbox runs the panel's program with `sh -c`. The program is one POSIX sh
+script, `lib/probe.lua`: it finds each credential, calls the provider, and
+prints one framed answer per provider, asking every provider at once. Lua reads
+the frames. A token goes to
+curl only on its standard input (`curl -K -`), never as an argument, and never
+reaches the panel. The script never refreshes a credential: an expired one reads
+**auth needed** until the provider's own tool renews it.
 
 ```text
 Thurbox heartbeat (once/minute)
   → refresh.mjs → local UI action
-  → trusted pane action → background quota-axi worker
-  → cached JSON → pure render
+  → trusted pane action → run(probe script) in the background
+  → @@<provider> <status> frames → Lua mapping → pure render
 ```
 
 No polling, process launch or network access happens in `render`. Requests have a
-60-second TTL and a 30-second timeout. JSON is decoded only when its contents or
-result state change, or the snapshot crosses a minute boundary. The kernel
+60-second TTL and a 30-second timeout. Frames are decoded only when their contents
+or result state change, or the snapshot crosses a minute boundary. The kernel
 caches the pure render between changes.
 
-Each configured subscription/account is labelled separately, including multiple
-accounts of one provider, and every window it reports gets its own gauge, after
-fleet's queue-pane FUEL rows:
+Each provider gets a name line, and every window it reports gets its own gauge,
+after fleet's queue-pane FUEL rows:
 
 ```text
   Quota left · local accounts             3m ago
-  claude · personal
-    5h session      ━━━━━━━━━━──  80%  ↻ 3h
-    week            ━━━━━━━─────  60%  ↻ 1d 5h
-    Opus model week ━━━━━━━━━━━─  90%  ↻ 5d 21h
-  codex                      binding unavailable
-    session         ━━━━────────  33%  ↻ <1m
-    week            ━━━━━───────  45%
+  claude
+    session       ━━━━━━━━━━━───  80%  ↻ 3h
+    week          ━━━━━━━━──────  60%  ↻ 1d 5h
+    Opus week     ━━━━━━━━━━━━━─  90%  ↻ 5d 21h
+  codex
+    session       ━━━━━─────────  33%  ↻ <1m
+    week          ━━━━━━────────  45%
+  copilot                            auth needed
+  antigravity
+    Gemini weekly ━━━━━━━━━━━───  75%  ↻ 5d
 ```
 
-Session, week and model-specific windows stay separate, at every width and in
-quota-axi's order; no providers, accounts or windows are summed together. Labels
-of binding windows (quota-axi's schema 5/6 `quotaSemantics.effectiveAvailability`)
-are drawn in the bold accent; tied and model-scope bindings are preserved, and a
-subscription without authoritative binding metadata says **binding unavailable**.
-Bars start, and numbers end, in one column across the block.
+Session, week and model windows stay separate, at every width and in the
+provider's order; nothing is summed. The labels of the windows with the least
+left are drawn in the bold accent. Bars start, and numbers end, in one column
+across the block.
 
 Times are compact countdowns and ages: the two largest units, floored, with no
 seconds (`<1m`, `45m`, `5h`, `23h 59m`, `1d 5h`, `10d`, and from a hundred days
-only `144d`; `now` once due). A reset quota-axi gives only as text is shown as
+only `144d`; `now` once due). A reset the provider gives only as text is shown as
 given. The reading's age appears beside the heading only once a refresh is
 overdue (over 90 seconds old).
 
@@ -113,17 +120,23 @@ layout, each window takes two lines: its label with the reset at the right, then
 a gauge across the column. Gauge colours use the active theme's good, warning
 and danger roles: remaining above 40%, above 15% through 40%, and 15% or less.
 
-Claude, Codex, Cursor, Copilot, Z.AI, Antigravity and other discovered providers
-use the same path. Gemini model windows are shown when quota-axi reports them
-through Antigravity; the panel does not invent a standalone Gemini adapter.
-Providers positively marked `notSetUp` are omitted. Each window uses only its own
-measured `percentRemaining`; missing or untrusted readings show **unavailable**,
-and stale readings show **stale**, without a number or bar. A failed fetch says
-why after **unavailable**: the run did not finish, timed out, had its output
-truncated, or exited non-zero (with the first line of its error, cleaned of
-terminal escapes and cut to 120 characters), or its output was unreadable or of
-an unsupported schema. Cached reports older than five minutes relative to the
-snapshot are marked stale. Account emails from the report are not displayed.
+A provider with no credential on the machine is left out, as is Antigravity when
+its language server is not running. Otherwise its name line says what went wrong:
+
+| State | Meaning |
+| --- | --- |
+| **auth needed** | the provider answered 401 or 403 |
+| **curl not found** | the machine has no `curl` |
+| **unreachable** | no connection within 4 seconds, or no full answer in time (8 seconds; 5 per Codex endpoint; 8 seconds for all Antigravity ports) |
+| **http 500** | any other HTTP status |
+| **no quota in: a, b** | the answer held none of the expected fields; these are its keys |
+| **unreadable reply** | the answer was not JSON |
+| **stale** | the reading is older than five minutes |
+
+A failed run says why after **unavailable**: it did not finish, timed out, had
+its output truncated, or exited non-zero (with the first line of its error,
+cleaned of terminal escapes and cut to 120 characters). Account emails are never
+read or shown. On Windows the panel shows **not read on Windows yet**.
 
 ### Remote host quotas
 
@@ -139,23 +152,23 @@ The machines come from two places, one block per machine:
 
 Thurbox runs a mod's program on this machine only, so the panel reaches a
 remote machine with a local `ssh -o BatchMode=yes -o ConnectTimeout=10 <host>`,
-which reads your `~/.ssh/config` and never prompts. It sends the same quota-axi
-lookup as above to `sh -s` there, so quota-axi is found there the way that
-machine's shell finds it. Install quota-axi on each machine the same way. A host
+which reads your `~/.ssh/config` and never prompts. It sends the same probe
+script as above to `sh -s` there, so each machine's own credentials are read
+there, and the remote machine needs only `sh` and `curl`. A host
 name holding anything but letters, digits, `.`, `_`, `-` and one `@` is never
 put in a command; its block says **host name cannot be reached by ssh**.
 
 ```text
 refresh action → run_forget(retired host keys)
-  → run("quota",            machine = "local")  quota-axi lookup
+  → run("quota",            machine = "local")  probe script
   → run("quota.host:<name>", machine = "local")  ssh <host> sh -s, one per host
   → cached answers (60-second TTL each) → pure render
 ```
 
 Each refresh asks this machine and every host at once, each with its own
-30-second timeout, with `quota-axi --json --no-credential-refresh`, so a quota
-refresh never renews a credential. Remote quota needs ssh, so on Windows each
-host block says so instead.
+30-second timeout. Remote quota needs ssh, so on Windows each host block says so
+instead, and a Windows host under Thurbox before Fleet says **not read on Windows
+yet**.
 
 Readings are never pooled: each
 host's block shows only that host's report. Its title line ends in the host's
@@ -166,10 +179,9 @@ state, so a long list reads at a glance:
 | **ok** | a fresh report; its gauges follow |
 | **checking** | the first answer is still on its way |
 | **offline** | ssh could not connect (exit 255) or no answer within the timeout |
-| **auth needed** | reachable, but no provider is logged in |
+| **auth needed** | reachable, but every provider answered 401 or 403 |
 | **stale · 3h old** | the host's report is older than five minutes |
-| **no quota-axi** | quota-axi is not installed there |
-| **error** | quota-axi failed or printed something unreadable |
+| **error** | the probe failed or printed something unreadable |
 
 A host that is not ok takes one line under its title, saying why, and holds up
 none of the others. A host that answered once keeps its last gauges when it
@@ -180,7 +192,7 @@ concurrency limits bound it.
 
 On Thurbox before Fleet, which publishes no Fleets, each host in its `hosts.toml`
 is read through Thurbox's own SSH/WSL transport (`machine = "host:<name>"`)
-instead, with the same quota-axi lookup.
+instead, with the same probe script.
 
 Remote hosts need **Thurbox 2.66.0 or later**, which adds
 `machine = "local"`, `machine = "host:<name>"` and `run_forget`
@@ -240,7 +252,7 @@ With `INFO_PANEL_CORE_BIN` naming a directory holding a `thurbox` and
 `thurbox-cli` of 2.66.0 or later, the gate also runs
 `tests/remote-smoke.py`: a disposable HOME, profile and tmux socket, five
 `hosts.toml` hosts with `share_sessions = false` behind a fake `ssh` and a fake
-quota-axi, and no sessions. It grants run through the TUI's own settings and
+curl, and no sessions. It grants run through the TUI's own settings and
 checks that local and remote readings stay distinct, that a slow host times out
 without holding up the others, that offline, missing and unreadable hosts say so,
 and that the 60-second TTL sends one command per host. Text and ANSI frames go to
@@ -262,21 +274,22 @@ agree. This change does not publish a release.
 
 Install the PR revision in a disposable interface, place the column as above,
 and run `thurbox-cli mod check`. Open Thurbox, press F2 and grant run in the
-Interface tab. With quota-axi on PATH, use the refresh palette command: each
-configured account should show a gauge, percentage and reset countdown for every
+Interface tab. Use the refresh palette command: each provider you are logged in
+to should show a gauge, percentage and reset countdown for every
 window at 44 columns, with binding labels highlighted, or an honest status word.
 At 28 columns, each window should take two lines and still be listed. Install
 the companion extension and leave the interface idle
 across a minute boundary; its quota answer should refresh without switching
 sessions. Hide Info with F2 and show it again. Resize the column to 28 and 44
 columns and select a light and a dark theme in Settings: labels, bars and borders
-should remain within the column. Uninstall quota-axi in the disposable environment
-and refresh: the install command should replace the quota data. The GIF above
+should remain within the column. Run the disposable environment with a HOME
+holding no credentials and refresh: the block should say **no configured
+providers**. The GIF above
 shows the mock-data visual path; live provider access requires your own grant.
 
 For remote hosts, run Thurbox 2.66.0 or later (see
 [Remote host quotas](#remote-host-quotas)) with one or more `hosts.toml` hosts
-that have quota-axi installed, and use the refresh palette command with no session
+where you are logged in to a provider, and use the refresh palette command with no session
 open: each host should get its own **Quota left · remote · <host>** block with
 its own readings, beside the local block. An unreachable host should say
 **offline** and why, while the others still show gauges. With four or more

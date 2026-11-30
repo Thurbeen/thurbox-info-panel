@@ -1,11 +1,11 @@
 -- Host data is consumed independently of session selection and transport.
-for _, name in ipairs({ "quota", "format" }) do
+for _, name in ipairs({ "quota", "format", "probe" }) do
   package.preload["thurbox-info-panel.lib." .. name] = function()
     return dofile("lib/" .. name .. ".lua")
   end
 end
 local host_quota = dofile("lib/host_quota.lua")
-local f = assert(io.open("tests/fixtures/several.json"))
+local f = assert(io.open("tests/fixtures/several.txt"))
 local report = f:read("a")
 f:close()
 local function answer(stdout)
@@ -35,12 +35,12 @@ for _, row in ipairs(groups[1].reading.rows) do
     windows[window.label] = true
   end
 end
-assert(accounts["claude:personal"] and accounts["claude:work"])
-assert(windows["5h session"] and windows["Opus week"])
+assert(accounts["claude:default"] and accounts["antigravity:default"])
+assert(windows["session"] and windows["Opus week"] and windows["Gemini weekly"])
 assert(host_quota.new():read(hosts, {}, now, true)[1].reading.status == "loading")
 assert(model:read(hosts, runs, now, false)[1].reading.status == "untrusted")
-runs[host_quota.key("beta")] = { state = "done", status = 127 }
-assert(model:read(hosts, runs, now, true)[2].reading.status == "missing")
+runs[host_quota.key("beta")] = { state = "done", status = 127, stderr = "sh: 1: ssh: not found" }
+assert(model:read(hosts, runs, now, true)[2].state == "error")
 local stale = model:read(hosts, runs, now + 3600, true)[1].reading
 for _, row in ipairs(stale.rows) do
   assert(row.status == "stale")
@@ -57,27 +57,27 @@ assert(
   model:read(hosts, runs, now, true)[1].reading.reason == "quota output exceeds safety limits",
   "an oversized report was decoded"
 )
-local deep = report:gsub("^%s*{", '{"pad":' .. string.rep("[", 40) .. string.rep("]", 40) .. ",", 1)
-runs[host_quota.key("alpha")] = answer(deep)
-assert(
-  model:read(hosts, runs, now, true)[1].reading.reason == "quota output exceeds safety limits",
-  "a deeply nested report was decoded"
+local deep = report:gsub(
+  "@@claude 200\n:{",
+  '@@claude 200\n:{"pad":' .. string.rep("[", 40) .. string.rep("]", 40) .. ",",
+  1
 )
+runs[host_quota.key("alpha")] = answer(deep)
+local nested = model:read(hosts, runs, now, true)[1].reading
+assert(nested.rows[1].status == "unreadable reply", "a deeply nested body was decoded")
+assert(nested.rows[2].status == "fresh", "one bad body spoils only its own provider")
 -- Reports that exceed render budgets are rejected as a whole, never pooled
 -- or silently shortened into a misleading subset of accounts/windows.
-local provider = '{"provider":"codex","state":{"status":"fresh"},"windows":[]}'
-local many = '{"schemaVersion":6,"generatedAt":"2026-10-07T12:00:00Z","providers":['
-  .. string.rep(provider .. ",", 32)
-  .. provider
-  .. "]}"
+local many = "@@at " .. now .. "\n" .. string.rep("@@codex 401\n", 33)
 runs[host_quota.key("alpha")] = answer(many)
 assert(model:read(hosts, runs, now, true)[1].reading.reason == "too many quota accounts")
-local window = '{"label":"week","percentRemaining":50}'
-local many_windows = '{"schemaVersion":6,"generatedAt":"2026-10-07T12:00:00Z","providers":['
-  .. '{"provider":"codex","state":{"status":"fresh"},"windows":['
-  .. string.rep(window .. ",", 32)
-  .. window
-  .. "]}]}"
+local limit = '{"kind":"week","percent":50}'
+local many_windows = "@@at "
+  .. now
+  .. '\n@@claude 200\n:{"limits":['
+  .. string.rep(limit .. ",", 32)
+  .. limit
+  .. "]}"
 runs[host_quota.key("alpha")] = answer(many_windows)
 assert(model:read(hosts, runs, now, true)[1].reading.reason == "too many quota windows")
 -- Churn must not retain a report/history per past host.
@@ -188,7 +188,7 @@ for _ = 1, 100 do
     true
   )
 end
-assert(decodes == 1, "identical snapshots repeatedly decoded the same report")
+assert(decodes == 4, "identical snapshots repeatedly decoded the same report")
 local mutable = answer(report)
 snapshots:read({ { name = "stable" } }, { [host_quota.key("stable")] = mutable }, now, true)
 mutable.status, mutable.stderr = 1, "credential expired"

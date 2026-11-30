@@ -1,0 +1,9 @@
+@@at 1791374220
+@@claude 200
+:{"limits":[{"group":"session","percent":20,"resets_at":"2026-10-07T15:00:00+00:00"},{"group":"weekly","percent":40,"resets_at":"2026-10-08T17:30:00+00:00"},{"kind":"weekly_model","percent":10,"resets_at":"2026-10-13T09:30:00+00:00","scope":{"model":{"id":"claude-opus","display_name":"Opus"}}}]}
+@@codex 200
+:{"rate_limit":{"primary_window":{"used_percent":67,"limit_window_seconds":18000,"reset_at":1791374430},"secondary_window":{"used_percent":55,"limit_window_seconds":604800}}}
+@@copilot 401
+:{"message":"Bad credentials"}
+@@antigravity 200
+:{"response":{"groups":[{"displayName":"Gemini","buckets":[{"bucketId":"gemini-weekly","remainingFraction":0.75,"resetTime":"2026-10-12T12:00:00Z"}]}]}}

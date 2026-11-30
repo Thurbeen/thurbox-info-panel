@@ -57,6 +57,9 @@ text = {
   end,
 }
 
+package.preload["thurbox-info-panel.lib.probe"] = function()
+  return dofile("lib/probe.lua")
+end
 package.preload["thurbox-info-panel.lib.quota"] = function()
   return dofile("lib/quota.lua")
 end
@@ -182,7 +185,7 @@ function command() end
 
 -- A fixed quota reading, so the quota section draws as it does once trusted.
 function run() end
-local fixture = assert(io.open("tests/fixtures/display.json"))
+local fixture = assert(io.open("tests/fixtures/display.txt"))
 thurbox.runs = { quota = { state = "done", status = 0, stdout = fixture:read("a") } }
 fixture:close()
 

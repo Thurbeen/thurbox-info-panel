@@ -29,25 +29,7 @@ function hosts.key(name)
   return KEY_PREFIX .. name
 end
 
-local QUOTA_ARGS = "--json --no-credential-refresh"
-
---- A POSIX sh script that runs quota-axi wherever the user's shell would find
---- it. Holds no single quote, so it can travel single-quoted to another machine.
-hosts.RESOLVER = table.concat({
-  "if ! command -v quota-axi >/dev/null 2>&1; then",
-  "  for flags in -lc -ilc; do",
-  '    found=$("${SHELL:-/bin/sh}" "$flags" "command -v quota-axi" </dev/null 2>/dev/null | tail -n 1)',
-  '    case $found in /*) PATH="${found%/*}:$PATH"; export PATH; break;; esac',
-  "  done",
-  "fi",
-  "command -v quota-axi >/dev/null 2>&1 || {",
-  '  echo "quota-axi not found on PATH, nor by ${SHELL:-/bin/sh} as a login or interactive shell" >&2',
-  "  exit 127",
-  "}",
-  "exec quota-axi " .. QUOTA_ARGS,
-}, "\n")
-
-hosts.WINDOWS_COMMAND = "quota-axi " .. QUOTA_ARGS
+hosts.PROBE = require("thurbox-info-panel.lib.probe")
 
 local SSH_NAME = "^[%w_][%w._-]*$"
 
@@ -59,7 +41,7 @@ local function ssh_safe(destination)
   return destination:match(SSH_NAME) ~= nil
 end
 
---- The local program that runs the resolver on `destination` over ssh. Only a
+--- The local program that runs the probe on `destination` over ssh. Only a
 --- destination made of name characters is accepted, so nothing in it is ever
 --- shell syntax; anything else returns nil.
 function hosts.ssh_command(destination)
@@ -67,7 +49,7 @@ function hosts.ssh_command(destination)
     return nil
   end
   return "printf '%s\\n' '"
-    .. hosts.RESOLVER
+    .. hosts.PROBE
     .. "' | ssh -o BatchMode=yes -o ConnectTimeout=10 '"
     .. destination
     .. "' sh -s"
@@ -120,43 +102,13 @@ function hosts.targets(snapshot)
   return targets
 end
 
--- Reject oversized or deeply nested output before invoking the JSON decoder.
--- Brackets inside JSON strings do not contribute to nesting depth.
-local function bounded(output)
-  if type(output) ~= "string" or #output > MAX_OUTPUT then
-    return false
-  end
-  local depth, quoted, escaped = 0, false, false
-  for i = 1, #output do
-    local char = output:sub(i, i)
-    if quoted then
-      if escaped then
-        escaped = false
-      elseif char == "\\" then
-        escaped = true
-      elseif char == '"' then
-        quoted = false
-      end
-    elseif char == '"' then
-      quoted = true
-    elseif char == "{" or char == "[" then
-      depth = depth + 1
-      if depth > 32 then
-        return false
-      end
-    elseif char == "}" or char == "]" then
-      depth = depth - 1
-    end
-  end
-  return true
-end
-
 local function unavailable(reason)
   return { status = "unavailable", reason = reason, rows = {} }
 end
 
 local function reading(answer, now)
-  if answer and answer.state == "done" and answer.status == 0 and not bounded(answer.stdout) then
+  local stdout = answer and answer.stdout
+  if type(stdout) == "string" and #stdout > MAX_OUTPUT then
     return unavailable("quota output exceeds safety limits")
   end
   local value = quota.parse(answer, now, 30)
@@ -172,7 +124,6 @@ local function reading(answer, now)
   return value
 end
 
--- quota-axi's own words for a logged-out account, and an auth row status.
 local function auth(text)
   text = type(text) == "string" and text:lower() or ""
   return text:find("auth", 1, true) or text:find("log in", 1, true) or text:find("login", 1, true)
@@ -185,14 +136,12 @@ local function offline(answer)
 end
 
 --- One short word or two for a host's title line: ok, checking, offline,
---- auth needed, stale · 3h old, no quota-axi or error. Nil when untrusted.
+--- auth needed, stale · 3h old or error. Nil when untrusted.
 --- `answer` is the run the reading came from, which says whether it arrived.
 function hosts.state(reading, now, answer)
   local status = reading.status
   if status == "loading" then
     return "checking"
-  elseif status == "missing" then
-    return "no quota-axi"
   elseif status == "unavailable" then
     if offline(answer) then
       return "offline"

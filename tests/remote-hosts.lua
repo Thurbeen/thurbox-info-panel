@@ -3,7 +3,7 @@
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 local PANE = arg[2] or "info_panel.lua"
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
-for _, name in ipairs({ "quota", "format" }) do
+for _, name in ipairs({ "quota", "format", "probe" }) do
   package.preload["thurbox-info-panel.lib." .. name] = function()
     return dofile("lib/" .. name .. ".lua")
   end
@@ -45,7 +45,7 @@ local function flatten(node, lines, width)
     flatten(child, lines, width)
   end
 end
-local fixture = assert(io.open("tests/fixtures/several.json"))
+local fixture = assert(io.open("tests/fixtures/several.txt"))
 local report = fixture:read("a")
 fixture:close()
 for _, width in ipairs({ 28, 44, 80 }) do
@@ -105,7 +105,7 @@ end
 thurbox.runs["quota.host:fourth"] = {
   state = "done",
   status = 0,
-  stdout = report:gsub('"percentRemaining": 80', '"percentRemaining": 61'),
+  stdout = report:gsub('"percent":20', '"percent":39', 1),
 }
 run_forget = function() end
 local later_lines = {}
@@ -142,14 +142,13 @@ for _, width in ipairs({ 28, 44, 80 }) do
   end
   local hosts = {
     { name = "healthy", platform = "posix" },
-    { name = "offline", platform = "windows" },
+    { name = "offline", platform = "posix" },
+    { name = "windows", platform = "windows" },
     { name = "missing", platform = "posix" },
     { name = "malformed", platform = "posix" },
     { name = "stale", platform = "posix" },
   }
-  local stale = assert(io.open("tests/fixtures/stale.json"))
-  local stale_report = stale:read("a")
-  stale:close()
+  local stale_report = report:gsub("@@at 1791374400", "@@at 1791363600")
   thurbox = {
     taken_at_ms = 1791374400000,
     sessions = {},
@@ -161,7 +160,11 @@ for _, width in ipairs({ 28, 44, 80 }) do
       quota = done(report),
       [host_quota.key("healthy")] = done(report),
       [host_quota.key("offline")] = { state = "done", status = 1, timed_out = true },
-      [host_quota.key("missing")] = { state = "done", status = 127 },
+      [host_quota.key("missing")] = {
+        state = "done",
+        status = 127,
+        stderr = "sh: 1: ssh: not found",
+      },
       [host_quota.key("malformed")] = done("{broken"),
       [host_quota.key("stale")] = done(stale_report),
     },
@@ -200,10 +203,11 @@ for _, width in ipairs({ 28, 44, 80 }) do
     "malformed",
     "stale",
     "timed out",
+    "not read on Windows yet",
     "unreadable",
-    "npm install -g quota-axi",
-    "personal",
-    "work",
+    "exit 127",
+    "codex",
+    "antigravity",
     "Opus",
     "80%",
     "90%",
@@ -231,7 +235,7 @@ local configured = {
   { name = "mux/pending", platform = "posix" },
   { name = "vm/elsewhere", platform = "posix" },
 }
-local remote_report = report:gsub('"percentRemaining": 80', '"percentRemaining": 77')
+local remote_report = report:gsub('"percent":20', '"percent":23', 1)
 thurbox = {
   taken_at_ms = 1791374400000,
   sessions = {},
@@ -250,8 +254,8 @@ run_forget = function(key)
 end
 run = function(key, program, opts)
   assert(
-    program:find("quota-axi --json --no-credential-refresh", 1, true),
-    "quota refresh may not renew credentials"
+    program:find("@@at", 1, true) and not program:find("quota-axi", 1, true),
+    "quota refresh runs the probe"
   )
   assert(opts.session == nil, "machine quotas must not depend on a live session")
   assert(opts.machine == "local", "Thurbox runs mod programs on this machine only")
@@ -334,7 +338,6 @@ end
 dofile(PANE).on_action("info.quota.refresh")
 local posix_host = legacy[host_quota.key("wsl-box")]
 assert(posix_host.machine == "host:wsl-box", "a pre-Fleet host keeps the core transport")
-assert(posix_host.program == host_quota.RESOLVER, "a pre-Fleet POSIX host resolves quota-axi")
-local windows_host = legacy[host_quota.key("win-box")]
-assert(windows_host.program == host_quota.WINDOWS_COMMAND, "a Windows host runs it through cmd")
+assert(posix_host.program == host_quota.PROBE, "a pre-Fleet POSIX host runs the probe")
+assert(not legacy[host_quota.key("win-box")], "a Windows host is not read until its probe exists")
 print("Panel host adapter passed: ssh per host, no sessions, distinct readings, reload retirement")

@@ -1,7 +1,7 @@
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 state = {}
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
-for _, name in ipairs({ "quota", "format", "host_quota" }) do
+for _, name in ipairs({ "quota", "format", "host_quota", "probe" }) do
   package.preload["thurbox-info-panel.lib." .. name] = function()
     return dofile("lib/" .. name .. ".lua")
   end
