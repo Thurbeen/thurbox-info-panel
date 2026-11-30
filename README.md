@@ -158,8 +158,8 @@ its language server is not running. Otherwise its name line says what went wrong
 | **auth needed** | the provider answered 401 or 403, MiniMax its login error, or the Higgsfield CLI asked to sign in |
 | **rate limited**, **refused N** | MiniMax answered with another error code |
 | **curl not found**, **sqlite3 not found** | the machine has no `curl`, or no `sqlite3` beside a Cursor editor store |
-| **exit N** | `bl` or `higgsfield` failed with exit code N; a sign-in error reads **auth needed** |
-| **read deferred** | another Muse read is in flight, or its cache cannot be written |
+| **exit N**, **timed out** | `bl` or `higgsfield` failed with exit code N, or gave no answer within 8 seconds; a sign-in error reads **auth needed** |
+| **read deferred** | another probe holds Muse's read lock or has a request in flight, or its cache cannot be written |
 | **unreachable** | no connection within 4 seconds, or no full answer in time (8 seconds; 5 per Codex, Cursor, Kimi, Devin and Muse call; 8 seconds for all Antigravity ports) |
 | **http 500** | any other HTTP status |
 | **no quota in: a, b** | the answer held none of the expected fields; these are its keys |

@@ -714,11 +714,11 @@ local function higgsfield_grant(items, remaining)
   for _, raw in ipairs(items) do
     local item = object(raw)
     local credits, at = amount(item.credits), quota.epoch(item.created_at)
-    if not (credits and at and text(item.action) and text(item.display_name)) then
+    if not (credits and at) then
       return nil
     end
     if credits > 0 then
-      local name = item.display_name:lower():match("^%s*(.-)%s*$")
+      local name = (text(item.display_name) or ""):lower():match("^%s*(.-)%s*$")
       if grant or item.action ~= "grant" or name ~= "subscription credits" then
         return nil
       end
@@ -952,6 +952,8 @@ local function frame_status(status)
     return "unreachable"
   elseif status == "401" or status == "403" then
     return "auth needed"
+  elseif status == "timeout" then
+    return "timed out"
   elseif status == "deferred" then
     return "read deferred"
   elseif status:match("^exit %d+$") then

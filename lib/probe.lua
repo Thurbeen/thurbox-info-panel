@@ -310,9 +310,25 @@ commandcode() {
 bounded() {
   if has timeout; then
     timeout 8 "$@"
-  else
-    "$@"
+    return
   fi
+  "$@" &
+  job=$!
+  (
+    sleep 8
+    kill "$job"
+  ) > /dev/null 2>&1 &
+  watch=$!
+  wait "$job"
+  finished=$?
+  kill "$watch" 2>/dev/null
+  return "$finished"
+}
+cli_failed() {
+  case $2 in
+    124 | 143) frame "$1" timeout "" ;;
+    *) frame "$1" "exit $2" "" ;;
+  esac
 }
 quote=$(printf "\047")
 cursor_db=${CURSOR_STATE_DB:-${XDG_CONFIG_HOME:-$HOME/.config}/Cursor/User/globalStorage/state.vscdb}
@@ -322,25 +338,18 @@ if [ -n "$darwin" ] && [ -z "${CURSOR_STATE_DB:-}" ]; then
   cursor_db="$HOME/Library/Application Support/Cursor/User/globalStorage/state.vscdb"
 fi
 cursor_value() {
-  printf "select value from ItemTable where key = %s%s%s limit 1;\n" "$quote" "$1" "$quote" \
-    | bounded sqlite3 -readonly "$cursor_db" 2>/dev/null | tr -d "\n\r"
+  sql="select value from ItemTable where key = $quote$1$quote limit 1;"
+  bounded sqlite3 -readonly "$cursor_db" "$sql" < /dev/null 2>/dev/null | tr -d "\n\r"
 }
-cursor_token=
-cursor_more=
-if [ -r "$cursor_db" ]; then
-  if has sqlite3; then
-    raw=$(cursor_value cursorAuth/accessToken)
-    case $raw in \"*\") raw=${raw#\"} raw=${raw%\"} ;; esac
-    cursor_token=$(literal "$raw")
-  else
-    cursor_more=sqlite3
-  fi
-fi
+cursor_editor_token() {
+  raw=$(cursor_value cursorAuth/accessToken)
+  case $raw in \"*\") raw=${raw#\"} raw=${raw%\"} ;; esac
+  literal "$raw"
+}
 cursor_cli_file=${CURSOR_CLI_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/cursor/auth.json}
 cursor_cli_token=
 if [ -z "$darwin" ] && [ -r "$cursor_cli_file" ]; then
   cursor_cli_token=$(literal "$(field accessToken < "$cursor_cli_file")")
-  cursor_more=$cursor_more$cursor_cli_token
 fi
 cursor_api=https://api2.cursor.sh/aiserver.v1.DashboardService
 cursor_config() {
@@ -350,12 +359,17 @@ cursor_config() {
 }
 cursor_call() { fetch cursor_config 5 -X POST --data "{}" "$cursor_api/$1"; }
 cursor() {
-  [ -n "$cursor_token$cursor_more" ] || return 0
-  cursor_auth=${cursor_token:-$cursor_cli_token}
-  if [ -z "$cursor_auth" ]; then
-    frame cursor "missing sqlite3" ""
-    return 0
+  cursor_token=
+  if [ -r "$cursor_db" ]; then
+    if has sqlite3; then
+      cursor_token=$(cursor_editor_token)
+    elif [ -z "$cursor_cli_token" ]; then
+      frame cursor "missing sqlite3" ""
+      return 0
+    fi
   fi
+  cursor_auth=${cursor_token:-$cursor_cli_token}
+  [ -n "$cursor_auth" ] || return 0
   no_curl cursor && return 0
   cursor_call GetCurrentPeriodUsage
   if retry_with "$cursor_auth" "$cursor_cli_token"; then
@@ -420,7 +434,8 @@ case ${kimi_key:-oauth/kimi-code} in
 esac
 case $kimi_slot in .* | */* | *[!A-Za-z0-9._-]*) kimi_slot= ;; esac
 case $kimi_base:$kimi_host in
-  : | https://api.kimi.com/coding/v1: | :auth.kimi.com | https://api.kimi.com/coding/v1:auth.kimi.com) kimi_region=com ;;
+  : | https://api.kimi.com/coding/v1: | :https://auth.kimi.com) kimi_region=com ;;
+  https://api.kimi.com/coding/v1:https://auth.kimi.com) kimi_region=com ;;
   https://api.kimi.ai/coding/v1: | :https://auth.kimi.ai | https://api.kimi.ai/coding/v1:https://auth.kimi.ai) kimi_region=ai ;;
   *) kimi_region= ;;
 esac
@@ -505,7 +520,7 @@ alibaba() {
   out=$(bounded bl usage token-plan --output json < /dev/null 2>/dev/null)
   status=$?
   if [ "$status" -ne 0 ]; then
-    frame alibaba "exit $status" ""
+    cli_failed alibaba "$status"
   else
     frame alibaba 200 "$(printf "%s" "$out" | tr -d "\n\r")"
   fi
@@ -514,13 +529,13 @@ alibaba() {
 higgsfield_signin="not logged|unauthori[sz]ed|unauthenticated|please log in|sign[- ]?in|access token expired|reauth"
 higgsfield_quota() {
   has higgsfield || return 0
-  out=$(bounded higgsfield account status --json < /dev/null 2>/dev/null)
+  out=$(bounded higgsfield account status --json < /dev/null 2>"$answers/higgsfield.err")
   status=$?
   if [ "$status" -ne 0 ]; then
-    if bounded higgsfield account status --json < /dev/null 2>&1 >/dev/null | grep -qiE "$higgsfield_signin"; then
+    if grep -qiE "$higgsfield_signin" "$answers/higgsfield.err"; then
       frame higgsfield 401 ""
     else
-      frame higgsfield "exit $status" ""
+      cli_failed higgsfield "$status"
     fi
     return 0
   fi
@@ -577,28 +592,47 @@ muse_record() {
   printf "%s %s\n%s\n" "$now" "$seen" "$1" > "$muse_ledger.$$" 2>/dev/null \
     && mv "$muse_ledger.$$" "$muse_ledger" 2>/dev/null
 }
-muse() {
-  [ -n "$muse_token$muse_more" ] || return 0
-  no_curl muse && return 0
-  now=$(date +%s)
-  seen=$(printf "%s\n%s" "$muse_token" "$muse_more" | fingerprint)
+muse_lock() { (set -C && printf "%s\n" "$now" > "$muse_ledger.lock") 2>/dev/null; }
+muse_claim() {
+  if ! muse_lock; then
+    held=
+    read -r held < "$muse_ledger.lock" 2>/dev/null
+    case $held in "" | *[!0-9]*) held=0 ;; esac
+    [ $((now - held)) -gt 60 ] || return 1
+    rm -f "$muse_ledger.lock"
+    muse_lock || return 1
+  fi
   last=0
+  last_seen=
   [ -r "$muse_ledger" ] && read -r last last_seen < "$muse_ledger"
   case $last in "" | *[!0-9]*) last=0 ;; esac
   age=$((now - last))
   if [ "$last_seen" = "$seen" ] && [ "$age" -lt 300 ] && [ "$age" -gt -300 ]; then
     sed 1d "$muse_ledger"
-    return 0
-  fi
-  mkdir -p "$muse_cache" 2>/dev/null
-  if ! muse_record "@@muse deferred"; then
+    claimed=replayed
+  elif muse_record "$(frame muse deferred "")"; then
+    claimed=yes
+  else
     rm -f "$muse_ledger.$$"
+    claimed=
+  fi
+  rm -f "$muse_ledger.lock"
+  [ -n "$claimed" ]
+}
+muse() {
+  [ -n "$muse_token$muse_more" ] || return 0
+  no_curl muse && return 0
+  now=$(date +%s)
+  seen=$(printf "%s\n%s" "$muse_token" "$muse_more" | fingerprint)
+  mkdir -p "$muse_cache" 2>/dev/null
+  if ! muse_claim; then
     frame muse deferred ""
     return 0
   fi
+  [ "$claimed" = yes ] || return 0
   muse_auth=${muse_token:-$muse_more}
   muse_call
-  if retry_with "$muse_auth" "$muse_more"; then
+  if [ "$code" = 401 ] && [ -n "$muse_more" ] && [ "$muse_more" != "$muse_auth" ]; then
     muse_auth=$muse_more
     muse_call
   fi

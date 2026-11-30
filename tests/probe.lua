@@ -162,9 +162,8 @@ exit 0
 
 local STUB_SQLITE3 = [=[#!/bin/sh
 printf "sqlite3 %s\n" "$*" >> "$STUB_LOG/argv"
-sql=$(cat)
-printf "%s\n" "$sql" >> "$STUB_LOG/stdin"
-case $sql in
+cat >> "$STUB_LOG/stdin"
+case $* in
   *"key = 'cursorAuth/accessToken' limit 1;"*) [ -f "$STUB_FIXTURES/cursor-token" ] && cat "$STUB_FIXTURES/cursor-token" ;;
 esac
 exit 0
@@ -176,6 +175,7 @@ printf "%s %s\n" "$tool" "$*" >> "$STUB_LOG/argv"
 cat >> "$STUB_LOG/stdin"
 key=$tool-$1-$2
 printf "%s\n" "$key" >> "$STUB_LOG/calls"
+[ -f "$STUB_FIXTURES/$key.delay" ] && exec sleep "$(cat "$STUB_FIXTURES/$key.delay")"
 [ -f "$STUB_FIXTURES/$key.stderr" ] && cat "$STUB_FIXTURES/$key.stderr" >&2
 [ -f "$STUB_FIXTURES/$key.json" ] && cat "$STUB_FIXTURES/$key.json"
 code=0
@@ -775,7 +775,8 @@ assert(argv:find("bl usage token-plan --output json", 1, true), "bl argv")
 assert(argv:find("higgsfield account status --json", 1, true), "higgsfield status argv")
 assert(argv:find("higgsfield account transactions --json --size 100", 1, true), "transactions")
 assert(
-  read(tools.log .. "/stdin"):find("from ItemTable where key = 'cursorAuth/accessToken'", 1, true)
+  argv:find("from ItemTable where key = 'cursorAuth/accessToken' limit 1;", 1, true),
+  "cursor sql"
 )
 sent(tools, "cursor-usage", "Bearer " .. SECRETS.cursor .. '"')
 sent(tools, "cursor-usage", "Connect-Protocol-Version: 1")
@@ -866,6 +867,54 @@ assert(rows.devin.status == "curl not found", "devin: " .. rows.devin.status)
 assert(rows.muse.status == "curl not found", "muse: " .. rows.muse.status)
 assert(not rows.alibaba and not rows.higgsfield and not rows.kimi, "no CLI or key, no row")
 print("A missing sqlite3 or curl is named; no CLI omits Alibaba and Higgsfield")
+
+local edges = scenario("tool-edges", {
+  env = { META_API_KEY = SECRETS.muse },
+  files = {
+    [".kimi-code/config.toml"] = '[providers."managed:kimi-code"]\n'
+      .. 'base_url = "https://api.kimi.com/coding/v1"\n'
+      .. '[providers."managed:kimi-code".oauth]\nstorage = "file"\nkey = "oauth/kimi-code"\n'
+      .. 'oauth_host = "https://auth.kimi.com"\n',
+    [".kimi-code/credentials/kimi-code.json"] = '{"access_token":"' .. SECRETS.kimi_cli .. '"}',
+    [".config/muse/auth.json"] = MUSE_AUTH,
+  },
+  stub_files = { ["bl-usage-token-plan.delay"] = "30" },
+  tools = { "bl" },
+  serve = { kimi = { 200, '{"usages":{"limit_7d":{"used_ratio":0.2}}}' }, muse = { 403, "{}" } },
+})
+local edges_started = os.time()
+answer = kernel_run(asked.quota.program, edges)
+assert(
+  os.time() - edges_started < 15,
+  "a hung CLI held the run for " .. (os.time() - edges_started) .. " s"
+)
+assert_no_secret(edges, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+expect(rows.kimi, "week=80.0", "kimi code .com")
+sent(edges, "kimi", "Bearer " .. SECRETS.kimi_cli .. '"')
+assert(rows.alibaba.status == "timed out", "hung bl: " .. rows.alibaba.status)
+assert(rows.muse.status == "auth needed", "muse 403: " .. rows.muse.status)
+local _, mints = read(edges.log .. "/calls"):gsub("muse\n", "")
+assert(mints == 1, "a 403 is not sign-out evidence; Muse minted " .. mints .. " keys")
+
+local held = scenario("muse-held", {
+  env = { META_API_KEY = SECRETS.muse },
+  files = { [".cache/thurbox-info-panel/muse.lock"] = os.time() .. "\n" },
+  serve = { muse = "muse.json" },
+})
+answer = kernel_run(asked.quota.program, held)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+assert(rows.muse.status == "read deferred", "held lock: " .. rows.muse.status)
+assert(read(held.log .. "/calls") == "", "Muse was asked while another read held the lock")
+local stale = scenario("muse-stale", {
+  env = { META_API_KEY = SECRETS.muse },
+  files = { [".cache/thurbox-info-panel/muse.lock"] = "1\n" },
+  serve = { muse = "muse.json" },
+})
+answer = kernel_run(asked.quota.program, stale)
+assert_no_secret(stale, answer)
+expect(rows_by_provider(quota.parse(answer, os.time(), 30)).muse, "session=75.0,week=39.5", "stale")
+print("Kimi Code .com region, a hung CLI, Muse 403 and its read lock")
 
 local hostile = scenario("hostile", {
   env = { CLAUDE_CODE_OAUTH_TOKEN = 'ab"cd\\ef' },

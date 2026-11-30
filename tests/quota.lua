@@ -300,6 +300,11 @@ assert(
 assert(#higgsfield(180, "[" .. GRANT .. "," .. GRANT .. "]").windows == 0, "two grants")
 assert(#higgsfield(80, '{"items":[' .. GRANT .. ',{"action":"spend","credits":-20}]}').windows == 0)
 assert(#higgsfield(100, "null").windows == 0)
+local bare_spend = '{"created_at":"2026-10-02T00:00:00Z","credits":-20}'
+assert(
+  labels(higgsfield(80, "[" .. GRANT .. "," .. bare_spend .. "]")) == "credits=80",
+  "a debit needs no name"
+)
 
 local inactive = row("muse", '{"is_subs_active":false,"subs_usage":{"weekly":{"used_percent":1}}}')
 assert(inactive.status == "fresh" and inactive.note == "no active subscription")
