@@ -58,8 +58,8 @@ assert(
   "an oversized report was decoded"
 )
 local deep = report:gsub(
-  "@@claude 200\n{",
-  '@@claude 200\n{"pad":' .. string.rep("[", 40) .. string.rep("]", 40) .. ",",
+  "@@claude 200\n:{",
+  '@@claude 200\n:{"pad":' .. string.rep("[", 40) .. string.rep("]", 40) .. ",",
   1
 )
 runs[host_quota.key("alpha")] = answer(deep)
@@ -74,7 +74,7 @@ assert(model:read(hosts, runs, now, true)[1].reading.reason == "too many quota a
 local limit = '{"kind":"week","percent":50}'
 local many_windows = "@@at "
   .. now
-  .. '\n@@claude 200\n{"limits":['
+  .. '\n@@claude 200\n:{"limits":['
   .. string.rep(limit .. ",", 32)
   .. limit
   .. "]}"

@@ -89,7 +89,7 @@ local cases = {
     answer = {
       state = "done",
       status = 0,
-      stdout = "@@at 1791374400\n@@claude 401\n{}\n@@codex 500\noops\n@@copilot missing curl\n",
+      stdout = "@@at 1791374400\n@@claude 401\n:{}\n@@codex 500\n:oops\n@@copilot missing curl\n:\n",
     },
     want = { "auth needed", "http 500", "curl not found" },
     absent = "%",
@@ -216,10 +216,10 @@ end
 local edges = table.concat({
   "@@at 1791374400",
   "@@codex 200",
-  '{"rate_limit":{"secondary_window":{"used_percent":55,"limit_window_seconds":604800,'
+  ':{"rate_limit":{"secondary_window":{"used_percent":55,"limit_window_seconds":604800,'
     .. '"reset_at":1791460800}}}',
   "@@antigravity 200",
-  '{"groups":[{"name":"Flash","buckets":[{"id":"f","remainingFraction":0.5,'
+  ':{"groups":[{"name":"Flash","buckets":[{"id":"f","remainingFraction":0.5,'
     .. '"description":"resets when your billing cycle renews on the 1st"}]}]}',
   "@@copilot 401",
   "",

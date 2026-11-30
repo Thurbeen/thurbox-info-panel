@@ -248,12 +248,17 @@ local function percent(value)
   return math.max(0.0, math.min(100.0, value + 0.0))
 end
 
+local function shown(s)
+  s = s:gsub("%c", " ")
+  return #s > 40 and s:sub(1, 40):gsub("[\192-\255][\128-\191]*$", "") .. "…" or s
+end
+
 local function window(label, remaining, resets_at, reset)
   return {
-    label = label,
+    label = shown(label),
     remaining = percent(remaining),
     resets_at = resets_at,
-    reset = not resets_at and text(reset) or nil,
+    reset = not resets_at and text(reset) and shown(reset) or nil,
     status = "fresh",
   }
 end
@@ -402,7 +407,7 @@ quota.PROVIDERS = { claude = claude, codex = codex, copilot = copilot, antigravi
 local function keys_of(data)
   local keys = {}
   for key in pairs(data) do
-    keys[#keys + 1] = tostring(key)
+    keys[#keys + 1] = shown(tostring(key))
   end
   table.sort(keys)
   if #keys > 4 then
@@ -475,8 +480,8 @@ function quota.frames(stdout)
       if quota.PROVIDERS[name] then
         current = { provider = name, status = status }
       end
-    elseif current then
-      body[#body + 1] = line
+    elseif current and #body == 0 and line:sub(1, 1) == ":" then
+      body[1] = line:sub(2)
     end
   end
   close()

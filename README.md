@@ -127,7 +127,7 @@ its language server is not running. Otherwise its name line says what went wrong
 | --- | --- |
 | **auth needed** | the provider answered 401 or 403 |
 | **curl not found** | the machine has no `curl` |
-| **unreachable** | no connection within 4 seconds, or no answer within 8 |
+| **unreachable** | no connection within 4 seconds, or no full answer in time (8 seconds; 5 per Codex endpoint; 8 seconds for all Antigravity ports) |
 | **http 500** | any other HTTP status |
 | **no quota in: a, b** | the answer held none of the expected fields; these are its keys |
 | **unreadable reply** | the answer was not JSON |

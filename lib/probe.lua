@@ -11,7 +11,7 @@ field() {
   tr -d "\n\r" | tr ",{}" "\n\n\n" \
     | sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1
 }
-frame() { printf "@@%s %s\n%s\n" "$1" "$2" "$3"; }
+frame() { printf "@@%s %s\n:%s\n" "$1" "$2" "$3"; }
 header() {
   case $1 in *[![:print:]]*) return 0 ;; esac
   printf "header = \"%s\"\n" "$(printf "%s" "$1" | sed "s/[\\\\\"]/\\\\&/g")"
@@ -42,16 +42,20 @@ claude_file=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json
 if [ -z "$claude_token" ] && [ -r "$claude_file" ]; then
   claude_token=$(within claudeAiOauth < "$claude_file" | field accessToken)
 fi
-if [ -z "$claude_token" ] && has security; then
-  claude_token=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null | within claudeAiOauth | field accessToken)
-fi
 claude_config() {
   header "Authorization: Bearer $claude_token"
   header "anthropic-beta: oauth-2025-04-20"
-  header "User-Agent: claude-code/2.1.202"
+  header "User-Agent: claude-code/2.1.332"
   header "Accept: application/json"
 }
-claude() { send claude claude_config 8 https://api.anthropic.com/api/oauth/usage; }
+claude() {
+  if [ -z "$claude_token" ] && has security; then
+    claude_token=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null | within claudeAiOauth | field accessToken)
+  fi
+  if [ -n "$claude_token" ]; then
+    send claude claude_config 8 https://api.anthropic.com/api/oauth/usage
+  fi
+}
 
 codex_file=${CODEX_HOME:-$HOME/.codex}/auth.json
 codex_token=
@@ -66,14 +70,15 @@ codex_config() {
   if [ -n "$codex_account" ]; then header "ChatGPT-Account-Id: $codex_account"; fi
 }
 codex() {
+  [ -n "$codex_token" ] || return 0
   if ! has curl; then
     frame codex "missing curl" ""
     return 0
   fi
-  fetch codex_config 8 https://chatgpt.com/backend-api/wham/usage
+  fetch codex_config 5 https://chatgpt.com/backend-api/wham/usage
   if [ "$code" != 200 ]; then
     rejected=$code
-    fetch codex_config 8 https://chatgpt.com/backend-api/codex/usage
+    fetch codex_config 5 https://chatgpt.com/backend-api/codex/usage
     case $rejected:$code in 401:2* | 403:2*) ;; 401:* | 403:*) code=$rejected ;; esac
   fi
   frame codex "$code" "$body"
@@ -91,7 +96,11 @@ copilot_config() {
   header "Accept: application/json"
   header "User-Agent: GitHubCopilotCLI/1.0"
 }
-copilot() { send copilot copilot_config 8 https://api.github.com/copilot_internal/user; }
+copilot() {
+  if [ -n "$copilot_token" ]; then
+    send copilot copilot_config 8 https://api.github.com/copilot_internal/user
+  fi
+}
 
 agy_ports() {
   if has lsof; then
@@ -107,6 +116,7 @@ agy_config() {
 }
 agy_probe() {
   agy_code=
+  agy_until=$(($(date +%s) + 8))
   while read -r pid cmd; do
     case $cmd in
       *[Aa]ntigravity*language_server* | *[Aa]ntigravity*language-server*) ;;
@@ -115,6 +125,7 @@ agy_probe() {
     csrf=$(printf "%s\n" "$cmd" | sed -n "s/.*--csrf_token[= ]\([^ ]*\).*/\1/p")
     for port in $(agy_ports "$pid"); do
       for scheme in https http; do
+        [ "$(date +%s)" -lt "$agy_until" ] || break 3
         fetch agy_config 2 -k -X POST --data "{\"request\":{},\"forceRefresh\":false}" \
           "$scheme://127.0.0.1:$port/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
         if [ "$code" = 200 ]; then
@@ -137,28 +148,23 @@ antigravity() {
 }
 
 umask 077
-readers=antigravity
-[ -n "$copilot_token" ] && readers="copilot $readers"
-[ -n "$codex_token" ] && readers="codex $readers"
-[ -n "$claude_token" ] && readers="claude $readers"
+readers="claude codex copilot antigravity"
 answers=$(mktemp -d 2>/dev/null) || {
   answers=${TMPDIR:-/tmp}/quota-probe.$$
   mkdir -m 700 "$answers" 2>/dev/null || answers=
 }
-if [ -n "$answers" ]; then
-  trap "rm -rf \"$answers\"" EXIT
-  for reader in $readers; do
-    "$reader" > "$answers/$reader" &
-  done
-  wait
-  for reader in $readers; do
-    cat "$answers/$reader"
-  done
-  rm -rf "$answers"
-else
-  for reader in $readers; do
-    "$reader"
-  done
+if [ -z "$answers" ]; then
+  echo "no writable temporary directory" >&2
+  exit 1
 fi
+trap "rm -rf \"$answers\"" EXIT
+trap "exit 1" HUP INT TERM
+for reader in $readers; do
+  "$reader" > "$answers/$reader" &
+done
+wait
+for reader in $readers; do
+  cat "$answers/$reader"
+done
 exit 0
 ]==]

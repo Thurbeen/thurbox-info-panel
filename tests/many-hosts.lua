@@ -47,7 +47,7 @@ local now = 1791374400
 local function done(stdout, status)
   return { state = "done", status = status or 0, stdout = stdout }
 end
-local auth_report = "@@at " .. now .. "\n@@claude 401\n{}\n@@codex 403\n{}\n"
+local auth_report = "@@at " .. now .. "\n@@claude 401\n:{}\n@@codex 403\n:{}\n"
 local stale_report = report:gsub("@@at " .. now, "@@at " .. now - 3 * 3600)
 
 -- Each kind of host, and what its title line must say. `cached` hosts answered

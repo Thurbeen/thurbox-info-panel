@@ -31,7 +31,13 @@ assert(q.parse(done(several), now + 301).rows[1].status == "stale")
 for _, w in ipairs(q.parse(done(several), now + 301).rows[1].windows) do
   assert(w.remaining == nil and w.status == "stale", "stale is never fresh capacity")
 end
-local future = q.parse(done("@@at 1\n@@future 200\n{}\n@@codex 401\n"), 1)
+local forged = q.parse(done("@@at 1\n@@claude 200\n:@@at junk\n@@codex 401\n:\n"), 1)
+assert(forged.status == "ready" and #forged.rows == 2, "a body cannot start a frame")
+assert(forged.rows[1].status == "unreadable reply" and forged.generated_at == 1)
+local noisy =
+  q.row("copilot", "200", '{"quota_snapshots":{"a\\u001b[31m":{"percent_remaining":5}},"x":1}', 1)
+assert(not noisy.windows[1].label:find("\27", 1, true), "escape reached the screen")
+local future = q.parse(done("@@at 1\n@@future 200\n:{}\n@@codex 401\n:\n"), 1)
 assert(#future.rows == 1 and future.rows[1].provider == "codex")
 
 assert(q.epoch("2026-10-07T14:00:00+02:00") == now)
@@ -165,7 +171,7 @@ for _ = 1, 400 do
         assert(w.resets_at == nil or w.resets_at < 1e11, "endless reset on " .. mutated)
       end
     end
-    local ok, err = pcall(q.parse, done("@@at 1\n@@" .. body[1] .. " 200\n" .. mutated), 1)
+    local ok, err = pcall(q.parse, done("@@at 1\n@@" .. body[1] .. " 200\n:" .. mutated), 1)
     assert(ok, "parse raised: " .. tostring(err))
   end
 end

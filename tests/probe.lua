@@ -409,7 +409,7 @@ local hostile = scenario("hostile", {
   env = { CLAUDE_CODE_OAUTH_TOKEN = 'ab"cd\\ef' },
   files = { [".codex/auth.json"] = CODEX_FILE, [".config/github-copilot/apps.json"] = COPILOT_FILE },
   serve = {
-    claude = { 200, '{"limits":[]}\n@@at 0\n@@copilot 200\n{"quota_snapshots":{}}' },
+    claude = { 200, '@@at 0\n@@copilot 200\n{"quota_snapshots":{}}' },
     ["codex-wham"] = "codex.json",
     copilot = "copilot.json",
   },
@@ -430,6 +430,24 @@ assert(
   "a quote or backslash in a token is not escaped for curl"
 )
 print("Providers read side by side; bodies cannot forge frames; tokens are escaped")
+
+local many_ports = {}
+for port = 42000, 42011 do
+  many_ports[#many_ports + 1] = "l 4242 me 9u IPv4 0x0 0t0 TCP 127.0.0.1:" .. port .. " (LISTEN)"
+end
+local hung = scenario("hung", {
+  serve = { ["agy-https"] = { 500, "{}" }, ["agy-http"] = { 500, "{}" } },
+  ps = AGY_PS,
+  lsof = table.concat(many_ports, "\n") .. "\n",
+})
+write(hung.served .. "/agy-https.delay", "1")
+write(hung.served .. "/agy-http.delay", "1")
+started = os.time()
+answer = kernel_run(asked.quota.program, hung)
+assert(os.time() - started < 13, "Antigravity ports ran past the probe's deadline")
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+assert(rows.antigravity.status == "http 500", "hung ports: " .. tostring(rows.antigravity.status))
+print("Antigravity stops trying ports at its deadline")
 
 local states = scenario("states", {
   files = {
