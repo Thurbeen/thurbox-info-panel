@@ -8,6 +8,9 @@ local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 state = {}
 local UPDATE = arg[2] == "--update"
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
+package.preload["thurbox-info-panel.lib.probe"] = function()
+  return dofile("lib/probe.lua")
+end
 package.preload["thurbox-info-panel.lib.quota"] = function()
   return dofile("lib/quota.lua")
 end
@@ -91,7 +94,7 @@ for _, width in ipairs({ 50, 30 }) do
     theme = { roles = {} },
     metrics = {},
     runs = {
-      quota = { state = "done", status = 0, stdout = read("tests/fixtures/display.json") },
+      quota = { state = "done", status = 0, stdout = read("tests/fixtures/display.txt") },
     },
   }
   run = function() end

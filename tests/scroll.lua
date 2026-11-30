@@ -3,7 +3,7 @@
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 local PANE = arg[2] or "info_panel.lua"
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
-for _, name in ipairs({ "quota", "format", "host_quota" }) do
+for _, name in ipairs({ "quota", "format", "host_quota", "probe" }) do
   package.preload["thurbox-info-panel.lib." .. name] = function()
     return dofile("lib/" .. name .. ".lua")
   end
@@ -52,7 +52,7 @@ local function read(path)
   file:close()
   return body
 end
-local report = read("tests/fixtures/several.json")
+local report = read("tests/fixtures/several.txt")
 local function done(stdout)
   return { state = "done", status = 0, stdout = stdout }
 end

@@ -2,6 +2,9 @@
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 state = {}
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
+package.preload["thurbox-info-panel.lib.probe"] = function()
+  return dofile("lib/probe.lua")
+end
 package.preload["thurbox-info-panel.lib.quota"] = function()
   return dofile("lib/quota.lua")
 end
@@ -63,39 +66,43 @@ local function contains(s, needle)
   local flat = s:gsub("%s*\n%s*", " ")
   assert(flat:find(needle, 1, true), "missing " .. needle .. "\n" .. s)
 end
+local several = read("tests/fixtures/several.txt")
 local cases = {
   {
     name = "several",
-    answer = { state = "done", status = 0, ok = true, stdout = read("tests/fixtures/several.json") },
+    answer = { state = "done", status = 0, ok = true, stdout = several },
     want = {
       "Quota",
       "claude",
-      "personal",
-      "work",
       "codex",
-      "cursor",
       "copilot",
-      "zai",
-      "agy",
+      "antigravity",
       "60%",
       "25%",
       "week",
       "↻ 5d",
-      "unavailable",
       "━",
     },
   },
   {
-    name = "partial",
-    answer = { state = "done", status = 0, stdout = read("tests/fixtures/partial.json") },
-    want = { "80%", "unavailable", "binding unavailable", "Opus" },
-    wide = { "Opus model week" },
-    absent = "60%",
+    name = "states",
+    answer = {
+      state = "done",
+      status = 0,
+      stdout = "@@at 1791374400\n@@claude 401\n{}\n@@codex 500\noops\n@@copilot missing curl\n",
+    },
+    want = { "auth needed", "http 500", "curl not found" },
+    absent = "%",
   },
   {
     name = "stale",
-    answer = { state = "done", status = 0, ok = true, stdout = read("tests/fixtures/stale.json") },
-    want = { "claude", "stale" },
+    answer = {
+      state = "done",
+      status = 0,
+      ok = true,
+      stdout = (several:gsub("@@at 1791374400", "@@at 1791370800")),
+    },
+    want = { "claude", "stale", "1h ago" },
     absent = "60%",
   },
   {
@@ -109,17 +116,6 @@ local cases = {
     },
     want = { "unavailable", "exit 1", "network error" },
     absent = "0%",
-  },
-  {
-    name = "missing",
-    answer = {
-      state = "done",
-      status = 127,
-      ok = false,
-      stdout = "",
-      stderr = "quota-axi: not found",
-    },
-    want = { "npm install -g quota-axi" },
   },
   {
     name = "invalid",
@@ -143,12 +139,12 @@ local cases = {
     answer = { state = "done", status = 0, ok = true, stdout = "{", truncated = true },
     want = { "output truncated" },
   },
-  -- quota-axi reads this machine's accounts, so it must run in a local session
+  -- The probe reads this machine's accounts, so it must run in a local session
   -- even while a remote one is selected.
   {
     name = "remote selected",
     remote = true,
-    answer = { state = "done", status = 0, ok = true, stdout = read("tests/fixtures/several.json") },
+    answer = { state = "done", status = 0, ok = true, stdout = several },
     want = { "60%" },
   },
   {
@@ -219,11 +215,19 @@ for width = 19, 36 do
     print("FAIL narrow@" .. width .. ": " .. tostring(err))
   end
 end
--- A reset given as long text is shortened, never dropped; an untrusted window
--- has no countdown at any width; a stale row's hidden windows do not shape the
--- layout of the rows that are drawn.
-local edges =
-  [[{"schemaVersion":6,"generatedAt":"2026-10-07T12:00:00Z","providers":[{"provider":"codex","state":{"status":"fresh","untrustedWindowIds":["u"]},"windows":[{"id":"week","label":"week","percentRemaining":45,"resetsAt":"2026-10-08T12:00:00Z"},{"id":"s","label":"5h session","percentRemaining":50,"resetText":"resets when your billing cycle renews on the 1st"},{"id":"u","label":"untrusted one","percentRemaining":70,"resetsAt":"2026-10-08T11:00:00Z"}]},{"provider":"agy","state":{"status":"stale"},"windows":[{"id":"g","label":"Gemini 2.5 Pro weekly","percentRemaining":75}]}]}]]
+-- A reset given as long text is shortened, never dropped, and a row with no
+-- windows does not shape the layout of the rows that are drawn.
+local edges = table.concat({
+  "@@at 1791374400",
+  "@@codex 200",
+  '{"rate_limit":{"secondary_window":{"used_percent":55,"limit_window_seconds":604800,'
+    .. '"reset_at":1791460800}}}',
+  "@@antigravity 200",
+  '{"groups":[{"name":"Flash","buckets":[{"id":"f","remainingFraction":0.5,'
+    .. '"description":"resets when your billing cycle renews on the 1st"}]}]}',
+  "@@copilot 401",
+  "",
+}, "\n")
 for _, width in ipairs({ 30, 44, 50, 80 }) do
   store = { selected = "demo" }
   thurbox = {
@@ -239,10 +243,6 @@ for _, width in ipairs({ 30, 44, 50, 80 }) do
     local s = screen(dofile("info_panel.lua").render({ width = width, height = 80 }), {}, width)
     contains(s, "↻ resets")
     for line in s:gmatch("[^\n]+") do
-      assert(
-        not (line:find("untrusted", 1, true) and line:find("↻", 1, true)),
-        "countdown: " .. line
-      )
       if width == 44 and line:find("^%s+week") then
         assert(line:find("↻ 1d", 1, true), "stale labels forced two lines: " .. line)
       end
@@ -325,10 +325,8 @@ for _, case in ipairs(cases) do
     run = not case.untrusted
         and function(key, cmd, opts)
           assert(
-            key == "quota"
-              and cmd:find("quota-axi --json --no-credential-refresh", 1, true)
-              and cmd:find("${SHELL:-/bin/sh}", 1, true),
-            "local command resolves quota-axi through the user's shell"
+            key == "quota" and cmd:find("@@at", 1, true) and not cmd:find("quota-axi", 1, true),
+            "local command is the probe"
           )
           -- Thurbox fails a run with no session before starting it.
           assert(opts.session == "demo", "account quota must run in a local session")
@@ -356,7 +354,7 @@ for _, case in ipairs(cases) do
         -- week windows each with a number and a reset, model windows too.
         local five_hour, gauges = 0, 0
         for line in s:gmatch("[^\n]+") do
-          if line:find("^%s+5h session") and line:find("↻ 3h", 1, true) then
+          if line:find("^%s+session") and line:find("↻ 3h", 1, true) then
             five_hour = five_hour + 1
           end
           if
@@ -367,9 +365,9 @@ for _, case in ipairs(cases) do
             gauges = gauges + 1
           end
         end
-        assert(five_hour == 3, "a 5h row per claude account and codex, got " .. five_hour)
+        assert(five_hour == 2, "a session row for claude and codex, got " .. five_hour)
         -- One gauge per measured window, plus System's CPU and RAM when shown.
-        assert(gauges == 15, "a gauge for each of the 15 windows, got " .. gauges)
+        assert(gauges == 8, "a gauge for each of the 8 windows, got " .. gauges)
         contains(s, "Opus")
         contains(s, "↻ 5d 21h")
         -- Every number ends in one column, gauge rows and window rows alike.

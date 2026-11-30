@@ -735,25 +735,20 @@ end
 -- All requests originate in actions/events, never in the draw path.
 local parsed_stdout, parsed_stderr, parsed_key, parsed_at, parsed
 local QUOTA_TIMEOUT = 30
+local NOT_ON_WINDOWS = "not read on Windows yet"
 
 local function on_windows()
   return ((thurbox or {}).platform or {}).os == "windows"
 end
 
-local function quota_command()
-  return on_windows() and host_quota.WINDOWS_COMMAND or host_quota.RESOLVER
-end
-
 local function host_run(target)
   if target.legacy then
-    local program = target.platform == "windows" and host_quota.WINDOWS_COMMAND
-      or host_quota.RESOLVER
-    return program, "host:" .. target.name
+    return target.platform ~= "windows" and host_quota.PROBE or nil, "host:" .. target.name
   end
   return not on_windows() and host_quota.ssh_command(target.destination) or nil, "local"
 end
 
---- A session on this machine to run quota-axi in: the selected one when it is
+--- A session on this machine to run the probe in: the selected one when it is
 --- local, else the first local one. Thurbox fails a `run` that names no session,
 --- and a remote session would read that host's accounts instead of these.
 local function local_session()
@@ -781,7 +776,9 @@ local function refresh_quota()
     -- before asking again; the kernel preserves forget/run order and rejects
     -- forgotten late completions. Keys never include a refresh epoch.
     host_model:reconcile(configured, run_forget, thurbox.runs or {})
-    run("quota", quota_command(), { machine = "local", ttl = 60, timeout = QUOTA_TIMEOUT })
+    if not on_windows() then
+      run("quota", host_quota.PROBE, { machine = "local", ttl = 60, timeout = QUOTA_TIMEOUT })
+    end
     for _, host in ipairs(configured) do
       local program, machine = host_run(host)
       if program then
@@ -795,8 +792,8 @@ local function refresh_quota()
   else
     -- Older cores keep the session-based local path and honest remote status.
     local session = local_session()
-    if session then
-      run("quota", quota_command(), { session = session.id, ttl = 60, timeout = QUOTA_TIMEOUT })
+    if session and not on_windows() then
+      run("quota", host_quota.PROBE, { session = session.id, ttl = 60, timeout = QUOTA_TIMEOUT })
     end
   end
 end
@@ -804,6 +801,9 @@ end
 local function quota_reading()
   if not run then
     return { status = "untrusted", rows = {} }
+  end
+  if on_windows() then
+    return { status = "unavailable", reason = NOT_ON_WINDOWS, rows = {} }
   end
   local now = math.floor((thurbox.taken_at_ms or 0) / 1000)
   local answer = (thurbox.runs or {}).quota
@@ -835,12 +835,6 @@ local function quota_reading()
     parsed_key, parsed_stdout, parsed_stderr, parsed_at = key, stdout, stderr, minute
   end
   return parsed
-end
-
-local INSTALL_HINT = "npm install -g quota-axi"
-
-local function missing_text(reading)
-  return reading.reason and (reading.reason .. " · " .. INSTALL_HINT) or INSTALL_HINT
 end
 
 local function quota_field(value, style, width)
@@ -906,7 +900,7 @@ local function account_label(row)
   return row.provider .. " · " .. row.account
 end
 
---- When a window resets, as `↻ 1d 5h`. A reset quota-axi gave only as text is
+--- When a window resets, as `↻ 1d 5h`. A reset the provider gave only as text is
 --- shown as given; none at all is nil.
 local function reset_text(window, now)
   if window.resets_at and now > 0 then
@@ -945,7 +939,7 @@ local function push_quota(rows, width, reading, titles, state)
   end
   section(rows, titles or { "Quota left · local accounts", "Quota left" }, width, state or age)
   if state and reading.status ~= "ready" then
-    local why = reading.status == "missing" and missing_text(reading) or reading.reason
+    local why = reading.reason
     if why then
       local room = math.max(1, inner_width(width) - #INDENT)
       rows[#rows + 1] = plain_row(
@@ -962,9 +956,7 @@ local function push_quota(rows, width, reading, titles, state)
       unavailable = "unavailable",
     }
     local message = messages[reading.status] or "unavailable"
-    if reading.status == "missing" then
-      message = missing_text(reading)
-    elseif reading.reason then
+    if reading.reason then
       message = message .. " · " .. reading.reason
     end
     rows[#rows + 1] = quota_field(message, { fg = theme.muted }, width)
@@ -1001,12 +993,7 @@ local function push_quota(rows, width, reading, titles, state)
 
   for _, row in ipairs(reading.rows) do
     -- The name line, with what is wrong with the subscription as a whole.
-    local note
-    if row.status ~= "fresh" then
-      note = row.status
-    elseif #row.bindings == 0 then
-      note = "binding unavailable"
-    end
+    local note = row.status ~= "fresh" and row.status or nil
     local name = widgets.truncate(account_label(row), math.max(1, inner - #INDENT))
     local note_style = { fg = row.status == "fresh" and theme.muted or theme.warn }
     local name_line = { { text = INDENT .. name, style = { fg = theme.text, bold = true } } }
@@ -1246,6 +1233,7 @@ local function body(width)
       group.state = "unsupported"
     elseif run and not host_run(group.host) then
       local reason = on_windows() and "remote quota needs thurbox on a POSIX machine"
+        or group.host.platform == "windows" and NOT_ON_WINDOWS
         or "host name cannot be reached by ssh"
       group.drawn = { status = "unavailable", reason = reason, rows = {} }
       group.state = "unsupported"

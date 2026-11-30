@@ -2,7 +2,7 @@
 -- No transport: answers are injected into the snapshot the kernel would own.
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
-for _, name in ipairs({ "quota", "format", "host_quota" }) do
+for _, name in ipairs({ "quota", "format", "host_quota", "probe" }) do
   package.preload["thurbox-info-panel.lib." .. name] = function()
     return dofile("lib/" .. name .. ".lua")
   end
@@ -40,15 +40,15 @@ local function flatten(node, lines, width)
   end
 end
 local host_quota = require("thurbox-info-panel.lib.host_quota")
-local f = assert(io.open("tests/fixtures/several.json"))
+local f = assert(io.open("tests/fixtures/several.txt"))
 local report = f:read("a")
 f:close()
 local now = 1791374400
 local function done(stdout, status)
   return { state = "done", status = status or 0, stdout = stdout }
 end
-local auth_report = report:gsub('"status": "fresh"', '"status": "auth_required"')
-local stale_report = report:gsub("2026%-10%-07T12:00:00Z", "2026-10-07T09:00:00Z")
+local auth_report = "@@at " .. now .. "\n@@claude 401\n{}\n@@codex 403\n{}\n"
+local stale_report = report:gsub("@@at " .. now, "@@at " .. now - 3 * 3600)
 
 -- Each kind of host, and what its title line must say. `cached` hosts answered
 -- once and then went offline: their last reading stays, with its age.
@@ -69,7 +69,11 @@ local KINDS = {
     answer = done('error: "not logged in: run claude login"', 1),
   },
   { kind = "old", state = "stale · 3h old", answer = done(stale_report) },
-  { kind = "bare", state = "no quota-axi", answer = { state = "done", status = 127 } },
+  {
+    kind = "nossh",
+    state = "error",
+    answer = { state = "done", status = 127, stderr = "sh: 1: ssh: not found" },
+  },
   { kind = "broken", state = "error", answer = done("{broken") },
   -- Reachable hosts whose report is rejected are not offline.
   { kind = "huge", state = "error", answer = done(report .. string.rep(" ", 131072)) },

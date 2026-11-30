@@ -1,9 +1,6 @@
 -- JSON decoder adapted from thurbox-auto-continue (MIT).
--- Provider semantics follow quota-axi 0.1.58 schema 5/6.
 local quota = {}
-local function object(value)
-  return type(value) == "table" and value or {}
-end
+quota.MAX_DEPTH = 32
 
 local ESCAPES =
   { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
@@ -15,7 +12,7 @@ function quota.decode(text)
   if type(text) ~= "string" then
     return nil, "no output"
   end
-  local pos = 1
+  local pos, depth = 1, 0
   local function fail(what)
     error({ json = what .. " at byte " .. pos }, 0)
   end
@@ -67,12 +64,19 @@ function quota.decode(text)
   value = function()
     skip()
     local c = text:sub(pos, pos)
+    if c == "{" or c == "[" then
+      depth = depth + 1
+      if depth > quota.MAX_DEPTH then
+        fail("nested too deep")
+      end
+    end
     if c == "{" then
       local obj = {}
       pos = pos + 1
       skip()
       if text:sub(pos, pos) == "}" then
         pos = pos + 1
+        depth = depth - 1
         return obj
       end
       while true do
@@ -91,6 +95,7 @@ function quota.decode(text)
         local d = text:sub(pos, pos)
         pos = pos + 1
         if d == "}" then
+          depth = depth - 1
           return obj
         elseif d ~= "," then
           fail("expected , or }")
@@ -102,6 +107,7 @@ function quota.decode(text)
       skip()
       if text:sub(pos, pos) == "]" then
         pos = pos + 1
+        depth = depth - 1
         return arr
       end
       while true do
@@ -111,6 +117,7 @@ function quota.decode(text)
         local d = text:sub(pos, pos)
         pos = pos + 1
         if d == "]" then
+          depth = depth - 1
           return arr
         elseif d ~= "," then
           fail("expected , or ]")
@@ -153,21 +160,32 @@ function quota.decode(text)
   return result
 end
 
--- ISO timestamps, `Z` or with an explicit offset. Gregorian civil date to
--- epoch seconds.
-local function epoch(s)
+--- Epoch seconds from an ISO timestamp (`Z`, an offset, or a bare date at UTC
+--- midnight), or from a number of seconds or milliseconds. Nil otherwise.
+function quota.epoch(s)
+  if type(s) == "number" then
+    if s ~= s or s <= 0 then
+      return nil
+    end
+    return math.floor(s > 1e12 and s / 1000 or s)
+  end
   if type(s) ~= "string" then
     return nil
   end
-  local y, m, d, h, minute, sec = s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)")
-  local offset = 0
-  local sign, oh, om = s:match("([+-])(%d%d):(%d%d)$")
-  if sign then
-    offset = (tonumber(oh) * 3600 + tonumber(om) * 60) * (sign == "-" and -1 or 1)
-  elseif not s:match("Z$") then
+  local y, m, d = s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)")
+  if not y then
     return nil
   end
-  if not y then
+  local h, minute, sec = s:match("^%d%d%d%d%-%d%d%-%d%dT(%d%d):(%d%d):(%d%d)")
+  local offset = 0
+  if h then
+    local sign, oh, om = s:match("([+-])(%d%d):(%d%d)$")
+    if sign then
+      offset = (tonumber(oh) * 3600 + tonumber(om) * 60) * (sign == "-" and -1 or 1)
+    elseif not s:match("Z$") then
+      return nil
+    end
+  elseif #s ~= 10 then
     return nil
   end
   y, m, d = tonumber(y), tonumber(m), tonumber(d)
@@ -183,15 +201,17 @@ local function epoch(s)
     + d
     - 1
     - 719468
-  return days * 86400 + tonumber(h) * 3600 + tonumber(minute) * 60 + tonumber(sec) - offset
+  return days * 86400
+    + tonumber(h or 0) * 3600
+    + tonumber(minute or 0) * 60
+    + tonumber(sec or 0)
+    - offset
 end
 
 local function unavailable(reason)
   return { status = "unavailable", reason = reason, rows = {} }
 end
 
--- The first non-blank line of a stream, trimmed, without terminal escapes or
--- control characters, and short enough to wrap into a few rows.
 local function first_line(s)
   if type(s) ~= "string" then
     return nil
@@ -199,8 +219,8 @@ local function first_line(s)
   s = s:gsub("\27%][^\7\27]*\7", "")
     :gsub("\27%][^\7\27]*\27\\", "")
     :gsub("\27%[[0-?]*[ -/]*[@-~]", "")
-  for line in s:gmatch("[^\r\n]+") do
-    line = line:gsub("%c", " "):gsub("%s+", " "):match("^ ?(.-) ?$")
+  for raw in s:gmatch("[^\r\n]+") do
+    local line = raw:gsub("%c", " "):gsub("%s+", " "):match("^ ?(.-) ?$")
     if line ~= "" then
       if #line > 120 then
         line = line:sub(1, 117):gsub("[\128-\191]*$", ""):gsub("[\192-\255]$", "") .. "..."
@@ -209,6 +229,256 @@ local function first_line(s)
     end
   end
   return nil
+end
+
+local function object(value)
+  return type(value) == "table" and value or {}
+end
+
+local function text(value)
+  return type(value) == "string" and value ~= "" and value or nil
+end
+
+local function number(value)
+  return type(value) == "number" and value == value and value or nil
+end
+
+local function percent(value)
+  return math.max(0.0, math.min(100.0, value + 0.0))
+end
+
+local function window(label, remaining, resets_at, reset)
+  return {
+    label = label,
+    remaining = percent(remaining),
+    resets_at = resets_at,
+    reset = not resets_at and text(reset) or nil,
+    status = "fresh",
+  }
+end
+
+local function used_window(label, used, resets_at)
+  used = number(used)
+  return used and window(label, 100 - percent(used), resets_at)
+end
+
+local function claude(data)
+  local windows = {}
+  for _, raw in ipairs(object(data.limits)) do
+    local entry = object(raw)
+    local model = object(object(entry.scope).model)
+    local group = entry.group
+    local label = text(model.display_name) and model.display_name .. " week"
+      or group == "session" and "session"
+      or group == "weekly" and "week"
+      or text(entry.kind)
+      or "limit"
+    windows[#windows + 1] = used_window(label, entry.percent, quota.epoch(entry.resets_at))
+  end
+  if #windows == 0 then
+    for _, fixed in ipairs({
+      { "five_hour", "session" },
+      { "seven_day", "week" },
+      { "seven_day_opus", "opus week" },
+    }) do
+      local raw = object(data[fixed[1]])
+      windows[#windows + 1] = used_window(fixed[2], raw.utilization, quota.epoch(raw.resets_at))
+    end
+  end
+  local extra = object(data.extra_usage)
+  if extra.is_enabled == true then
+    local used = number(extra.utilization)
+    local spent, limit = number(extra.used_credits), number(extra.monthly_limit)
+    if not used and spent and limit and limit > 0 then
+      used = spent / limit * 100
+    end
+    windows[#windows + 1] = used_window("extra usage", used)
+  end
+  return windows
+end
+
+local CODEX_WINDOWS = { [18000] = "session", [604800] = "week" }
+
+local function codex(data, at)
+  local windows = {}
+  local function pair(container, prefix)
+    container = object(container)
+    for index, key in ipairs({ "primary_window", "secondary_window" }) do
+      local raw = object(container[key])
+      local seconds = number(raw.limit_window_seconds)
+      local label = seconds and CODEX_WINDOWS[seconds]
+        or seconds and string.format("%gh window", seconds / 3600)
+        or (index == 1 and "session" or "week")
+      local after = number(raw.reset_after_seconds)
+      local resets_at = quota.epoch(raw.reset_at) or (after and at and at + math.floor(after))
+      windows[#windows + 1] = used_window(prefix .. label, raw.used_percent, resets_at)
+    end
+  end
+  pair(data.rate_limit or data.rate_limits or data, "")
+  pair(data.code_review_rate_limit, "code review ")
+  for _, raw in ipairs(object(data.additional_rate_limits)) do
+    local item = object(raw)
+    local name = text(item.limit_name) or text(item.metered_feature)
+    if name then
+      pair(item.rate_limit, name .. " ")
+    end
+  end
+  return windows
+end
+
+local function copilot(data)
+  local snapshots, ids = object(data.quota_snapshots), {}
+  for id in pairs(snapshots) do
+    ids[#ids + 1] = type(id) == "string" and id or nil
+  end
+  table.sort(ids)
+  local windows = {}
+  for _, id in ipairs(ids) do
+    local item = object(snapshots[id])
+    local remaining = number(item.percent_remaining)
+    if remaining and item.unlimited ~= true then
+      local resets_at = quota.epoch(item.quota_reset_at) or quota.epoch(data.quota_reset_date_utc)
+      windows[#windows + 1] = window((id:gsub("_", " ")), remaining, resets_at)
+    end
+  end
+  return windows
+end
+
+local function agy_fraction(bucket)
+  local remaining = bucket.remaining
+  local nested = object(remaining)
+  return number(bucket.remainingFraction)
+    or number(bucket.remaining_fraction)
+    or number(remaining)
+    or number(nested.remainingFraction)
+    or number(nested.remaining_fraction)
+end
+
+local function agy_span(bucket)
+  for _, key in ipairs({ "window", "bucketId", "bucket_id", "displayName" }) do
+    local name = type(bucket[key]) == "string" and bucket[key]:lower() or ""
+    if name:find("5h", 1, true) or name:find("5%-hour") or name:find("five[ _-]hour") then
+      return "5-hour"
+    elseif name:find("weekly", 1, true) then
+      return "weekly"
+    end
+  end
+  return "quota"
+end
+
+local function antigravity(data)
+  local payload = data.response or data.summary or data
+  local windows = {}
+  for _, raw in ipairs(object(object(payload).groups)) do
+    local group = object(raw)
+    local name = text(group.displayName) or text(group.name) or "Quota"
+    for _, raw_bucket in ipairs(object(group.buckets)) do
+      local bucket = object(raw_bucket)
+      local id = text(bucket.bucketId) or text(bucket.bucket_id) or text(bucket.id)
+      local fraction = agy_fraction(bucket)
+      if id and fraction and bucket.disabled ~= true then
+        local family = (name .. " " .. id):lower()
+        local label = family:find("gemini", 1, true) and "Gemini"
+          or (family:find("claude", 1, true) or family:find("gpt", 1, true) or family:find(
+            "3p",
+            1,
+            true
+          )) and "Claude/GPT"
+          or name
+        local resets_at = quota.epoch(bucket.resetTime) or quota.epoch(bucket.reset_time)
+        local f = math.max(0, math.min(1, fraction))
+        windows[#windows + 1] =
+          window(label .. " " .. agy_span(bucket), f * 100, resets_at, bucket.description)
+      end
+    end
+  end
+  return windows
+end
+
+quota.PROVIDERS = { claude = claude, codex = codex, copilot = copilot, antigravity = antigravity }
+
+local function keys_of(data)
+  local keys = {}
+  for key in pairs(data) do
+    keys[#keys + 1] = tostring(key)
+  end
+  table.sort(keys)
+  if #keys > 4 then
+    keys = { keys[1], keys[2], keys[3], keys[4], "…" }
+  end
+  return #keys > 0 and table.concat(keys, ", ") or "nothing"
+end
+
+local function frame_status(status)
+  local tool = status:match("^missing (%S+)$")
+  if tool then
+    return tool .. " not found"
+  elseif status == "000" then
+    return "unreachable"
+  elseif status == "401" or status == "403" then
+    return "auth needed"
+  end
+  return "http " .. status
+end
+
+--- One provider's row from its frame: its windows when the body names any,
+--- else what went wrong. `at` is when the probe ran, for relative resets.
+function quota.row(provider, status, body, at)
+  local row = { provider = provider, account = "default", windows = {}, bindings = {} }
+  if status ~= "200" then
+    row.status = frame_status(status)
+    return row
+  end
+  local data = quota.decode(body)
+  if type(data) ~= "table" then
+    row.status = "unreadable reply"
+    return row
+  end
+  local windows = quota.PROVIDERS[provider](data, at)
+  if #windows == 0 then
+    row.status = "no quota in: " .. keys_of(data)
+    return row
+  end
+  local lowest = math.huge
+  for _, w in ipairs(windows) do
+    lowest = math.min(lowest, w.remaining)
+  end
+  for _, w in ipairs(windows) do
+    w.binding = w.remaining == lowest
+    row.bindings[#row.bindings + 1] = w.binding and w or nil
+  end
+  row.status, row.windows = "fresh", windows
+  return row
+end
+
+--- The probe's output as `at` and a list of `{ provider, status, body }`,
+--- unknown providers left out.
+function quota.frames(stdout)
+  local at, frames, current = nil, {}, nil
+  local body = {}
+  local function close()
+    if current then
+      current.body = table.concat(body, "\n")
+      frames[#frames + 1] = current
+    end
+    current, body = nil, {}
+  end
+  for line in (stdout .. "\n"):gmatch("([^\n]*)\n") do
+    local name, status = line:match("^@@(%w+) (.*)$")
+    if name == "at" then
+      close()
+      at = tonumber(status)
+    elseif name then
+      close()
+      if quota.PROVIDERS[name] then
+        current = { provider = name, status = status }
+      end
+    elseif current then
+      body[#body + 1] = line
+    end
+  end
+  close()
+  return at, frames
 end
 
 --- `timeout` is the one the run was asked with, so a timeout can say how long.
@@ -221,13 +491,6 @@ function quota.parse(answer, now, timeout)
     local why = type(answer.error) == "string" and answer.error:gsub("%s+", " ") or nil
     return unavailable(why or "not finished")
   end
-  local stderr_line = first_line(answer.stderr)
-  if
-    (answer.status == 127 or answer.status == 9009)
-    and (not stderr_line or stderr_line:find("quota-axi", 1, true))
-  then
-    return { status = "missing", reason = stderr_line, rows = {} }
-  end
   if answer.timed_out then
     return unavailable(timeout and ("timed out after " .. timeout .. "s") or "timed out")
   end
@@ -238,89 +501,24 @@ function quota.parse(answer, now, timeout)
     return unavailable("killed by a signal")
   end
   if answer.status ~= 0 then
-    -- quota-axi prints its own error on stdout (`error: "..."`); that beats any
-    -- runtime noise on stderr, which beats the rest of stdout.
-    local own = first_line(("\n" .. (answer.stdout or "")):match("\nerror:([^\r\n]+)"))
-    local line = own and (own:match('^"(.*)"$') or own)
-      or first_line(answer.stderr)
-      or first_line(answer.stdout)
+    local line = first_line(answer.stderr) or first_line(answer.stdout)
     return unavailable("exit " .. answer.status .. (line and (": " .. line) or ""))
   end
-  local data, err = quota.decode(answer.stdout)
-  if type(data) ~= "table" then
-    return unavailable("unreadable output: " .. tostring(err))
+  local at, frames = quota.frames(type(answer.stdout) == "string" and answer.stdout or "")
+  if not at then
+    return unavailable("unreadable output: " .. (first_line(answer.stdout) or "empty"))
   end
-  if data.schemaVersion ~= 5 and data.schemaVersion ~= 6 then
-    return unavailable("unsupported schemaVersion " .. tostring(data.schemaVersion))
-  end
-  if type(data.providers) ~= "table" then
-    return unavailable("no providers in output")
-  end
-  local at = epoch(data.generatedAt)
-  local aged = not at or (now and now - at > 300)
+  local aged = now and now - at > 300
   local rows = {}
-  for _, p in ipairs(data.providers) do
-    if type(p) == "table" and not p.notSetUp and type(p.provider) == "string" then
-      local st = object(p.state)
-      local status = (aged or st.stale or st.status == "stale") and "stale"
-        or st.status
-        or "unavailable"
-      local account = p.accountKey or object(p.accountKeys)[1]
-      account = type(account) == "string" and account or "default"
-      local bindings, limiting, untrusted = {}, {}, {}
-      for _, id in ipairs(object(st.untrustedWindowIds)) do
-        untrusted[id] = true
+  for _, frame in ipairs(frames) do
+    local row = quota.row(frame.provider, frame.status, frame.body, at)
+    if aged and row.status == "fresh" then
+      row.status, row.bindings = "stale", {}
+      for _, w in ipairs(row.windows) do
+        w.remaining, w.status, w.binding = nil, "stale", false
       end
-      for _, raw_scope in ipairs(object(object(p.quotaSemantics).effectiveAvailability)) do
-        local scope = object(raw_scope)
-        local trusted = scope.status == "known"
-        for _, id in ipairs(object(scope.boundedBy)) do
-          if untrusted[id] then
-            trusted = false
-          end
-        end
-        if trusted then
-          for _, id in ipairs(object(scope.limitingWindowIds)) do
-            limiting[id] = true
-          end
-        end
-      end
-      local windows = {}
-      for _, raw_window in ipairs(object(p.windows)) do
-        local w = object(raw_window)
-        local percent = w.percentRemaining
-        local known = status == "fresh"
-          and not untrusted[w.id]
-          and type(percent) == "number"
-          and percent == percent
-          and percent >= 0
-          and percent <= 100
-        local label = type(w.label) == "string" and w.label
-          or type(w.id) == "string" and w.id
-          or "window"
-        local reset = w.resetsAt or w.resetText
-        reset = type(reset) == "string" and reset or nil
-        local window = {
-          label = label,
-          remaining = known and percent or nil,
-          reset = reset,
-          resets_at = epoch(w.resetsAt),
-          binding = limiting[w.id] == true,
-          status = known and "fresh" or (status == "fresh" and "unavailable" or status),
-        }
-        windows[#windows + 1] = window
-        if window.binding then
-          bindings[#bindings + 1] = window
-        end
-      end
-      rows[#rows + 1] = {
-        provider = p.provider,
-        account = account,
-        status = status == "fresh" and (#windows > 0 and "fresh" or "unavailable") or status,
-        bindings = bindings,
-        windows = windows,
-      }
     end
+    rows[#rows + 1] = row
   end
   return { status = "ready", rows = rows, generated_at = at }
 end

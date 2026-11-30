@@ -1,20 +1,17 @@
   Quota left          3m ago
-  claude · personal
-    5h session          ↻ 3h
+  claude
+    session             ↻ 3h
     ━━━━━━━━━━━━━━━────  80%
     week             ↻ 1d 5h
     ━━━━━━━━━━━────────  60%
-    Opus model week ↻ 5d 21h
+    Opus week       ↻ 5d 21h
     ━━━━━━━━━━━━━━━━━──  90%
-  claude · work
-    5h session         ↻ 45m
-    ━━─────────────────  12%
-    week               ↻ 10d
-    ━━━━━━━━━━━━━━━━━━━ 100%
-  codex  binding unavailable
+  codex
     session            ↻ <1m
     ━━━━━━─────────────  33%
     week
     ━━━━━━━━━──────────  45%
-  agy                  stale
-  grok           unavailable
+  copilot        auth needed
+  antigravity
+    Gemini weekly       ↻ 5d
+    ━━━━━━━━━━━━━━─────  75%

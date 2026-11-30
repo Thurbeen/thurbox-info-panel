@@ -1,11 +1,14 @@
 """Run the real TUI with a mock quota worker in a disposable profile."""
+from datetime import datetime, timedelta
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 
 os.environ.pop("NO_COLOR", None)
 os.environ["COLORTERM"] = "truecolor"
@@ -34,22 +37,15 @@ width = 28 if "narrow" in sys.argv else 44
 layout = root / "ui/layout.lua"
 layout.write_text(layout.read_text().replace('slot = "info", len = 44', f'slot = "info", len = {width}'))
 # Mock only the worker answer. The screen and session/git/system data are real.
-fixture = json.loads((repo / "tests/fixtures/several.json").read_text())
-fixture["providers"] = fixture["providers"][:4]
-from datetime import datetime, timezone
-# Move the whole reading to now, resets included, so countdowns read as recorded.
-now = datetime.now(timezone.utc).replace(microsecond=0)
-def iso(t):
-    return t.isoformat().replace("+00:00", "Z")
-def parse(s):
-    return datetime.fromisoformat(s.replace("Z", "+00:00"))
-shift = now - parse(fixture["generatedAt"])
-fixture["generatedAt"] = iso(now)
-for provider in fixture["providers"]:
-    for window in provider.get("windows", []):
-        if "resetsAt" in window:
-            window["resetsAt"] = iso(parse(window["resetsAt"]) + shift)
-answer = json.dumps(fixture)
+recorded = (repo / "tests/fixtures/several.txt").read_text()
+taken = int(re.search(r"^@@at (\d+)$", recorded, re.M).group(1))
+shift = int(time.time()) - taken
+answer = re.sub(r"^@@at \d+$", f"@@at {taken + shift}", recorded, flags=re.M)
+answer = re.sub(r'"reset_at":(\d+)', lambda m: f'"reset_at":{int(m.group(1)) + shift}', answer)
+def moved(m):
+    t = datetime.fromisoformat(m.group(2).replace("Z", "+00:00")) + timedelta(seconds=shift)
+    return m.group(1) + t.isoformat() + '"'
+answer = re.sub(r'("(?:resets_at|resetTime)":")([^"]+)"', moved, answer)
 pane = root / "ui/thurbox-info-panel/info_panel.lua"
 source = pane.read_text()
 source = 'local run = function() end -- sandbox mock worker\n' + source

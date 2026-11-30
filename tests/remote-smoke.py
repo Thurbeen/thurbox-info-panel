@@ -46,33 +46,25 @@ def executable(name, body):
     p.write_text('#!'+sys.executable+'\n'+body)
     p.chmod(0o700)
 
-fixture = json.loads((repo/'tests/fixtures/several.json').read_text())
-# One account with its measured windows leaves each host visible in the TUI.
-fixture['providers'] = fixture['providers'][:1]
 from datetime import datetime, timezone, timedelta
-now = datetime.now(timezone.utc).replace(microsecond=0)
-old = datetime.fromisoformat(fixture['generatedAt'].replace('Z','+00:00'))
-shift = now-old
-fixture['generatedAt'] = now.isoformat().replace('+00:00','Z')
-for provider in fixture['providers']:
-    for window in provider['windows']:
-        if 'resetsAt' in window:
-            reset = datetime.fromisoformat(window['resetsAt'].replace('Z','+00:00'))+shift
-            window['resetsAt'] = reset.isoformat().replace('+00:00','Z')
-(root/'report.json').write_text(json.dumps(fixture))
-executable('quota-axi', f'''import json, os, sys
+reset = (datetime.now(timezone.utc)+timedelta(hours=3)).isoformat()
+credentials = json.dumps({'claudeAiOauth': {'accessToken': 'smoke-claude-token'}})
+(root/'home/.claude').mkdir(parents=True)
+(root/'home/.claude/.credentials.json').write_text(credentials)
+executable('curl', f'''import json, os, sys
 from pathlib import Path
 root=Path({str(root)!r})
-assert sys.argv[1:]==['--json','--no-credential-refresh'], sys.argv
+config=sys.stdin.read()
+assert 'smoke-claude-token' not in ' '.join(sys.argv), 'token in argv'
+assert 'Bearer smoke-claude-token' in config, 'token not on stdin'
 host=os.environ.get('FIXTURE_HOST','local')
 kind=host.split('-')[0]
 with (root/'quota-calls.jsonl').open('a') as f: f.write(json.dumps({{'host':host,'args':sys.argv[1:]}})+'\\n')
-report=json.loads((root/'report.json').read_text())
-if kind=='missing': sys.exit(127)
-if kind=='malformed': print('{{broken'); sys.exit(0)
-for p in report['providers']:
-    for w in p['windows']: w['percentRemaining']=37 if kind=='healthy' else 80
-print(json.dumps(report))
+if kind=='missing': print('{{}}'); print('401', end=''); sys.exit(0)
+if kind=='malformed': print('{{broken'); print('200', end=''); sys.exit(0)
+used=63 if kind=='healthy' else 20
+print(json.dumps({{'limits':[{{'group':'session','percent':used,'resets_at':{reset!r}}}]}}))
+print('200', end='')
 ''')
 executable('ssh', f'''import json, os, sys, time
 from pathlib import Path
@@ -86,11 +78,13 @@ host=a.pop(0)[len('fixture-'):]
 kind=host.split('-')[0]
 program=' '.join(a)
 # The core's read-only mux probes are not quota requests.
-if 'quota-axi' not in program: print('tmux'); sys.exit(0)
+if '@@at' not in program: print('tmux'); sys.exit(0)
 with (root/'ssh-calls.jsonl').open('a') as f: f.write(json.dumps({{'host':host,'program':program,'pid':os.getpid(),'at':time.time()}})+'\\n')
 if kind=='offline': print('fixture transport unavailable',file=sys.stderr); sys.exit(255)
 if kind=='slow': time.sleep(60); sys.exit(1)
 home=root/('home-'+host); home.mkdir(exist_ok=True)
+(home/'.claude').mkdir(exist_ok=True)
+(home/'.claude/.credentials.json').write_text({credentials!r})
 os.environ['HOME']=str(home)
 os.environ['FIXTURE_HOST']=host
 os.execvp('sh',['sh','-c',program])
@@ -194,7 +188,7 @@ try:
     ssh_calls=[json.loads(s) for s in (root/'ssh-calls.jsonl').read_text().splitlines()]
     assert set(c['host'] for c in ssh_calls) == set(hosts), ssh_calls
     assert len(ssh_calls)==len(hosts), 'one command per host per TTL required'
-    assert all('--no-credential-refresh' in c['program'] for c in ssh_calls)
+    assert all('@@at' in c['program'] for c in ssh_calls)
     quota_calls=[json.loads(s) for s in (root/'quota-calls.jsonl').read_text().splitlines()]
     assert {c['host'] for c in quota_calls} == {'local','missing','malformed'} | {
         h for h in hosts if h.startswith('healthy')}
