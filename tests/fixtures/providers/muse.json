@@ -1,0 +1,1 @@
+{"api_key":"MUSE-MINTED-MODEL-KEY-SECRET","account":{"id":"acct_1","email":"user@example.com"},"is_subs_active":true,"subs_tier_name":"Plus","subs_usage":{"window":{"used_percent":25,"window_duration_mins":300,"resets_at":1830000000},"weekly":{"used_percent":60.5,"resets_at":1830600000}}}

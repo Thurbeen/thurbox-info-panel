@@ -192,6 +192,132 @@ assert(reason(done("{broken")) == "unreadable output: {broken")
 assert(reason(done("")) == "unreadable output: empty")
 local no_ssh = q.parse({ state = "done", status = 127, stderr = "sh: 1: ssh: not found" }, now)
 assert(no_ssh.reason == "exit 127: sh: 1: ssh: not found", no_ssh.reason)
+local kimi_map = row(
+  "kimi",
+  '{"usages":{"limit_5h":{"used_ratio":0.1,"resetTime":"2026-10-07T17:00:00Z"},"limit_7d":{"used_ratio":"0.5"},'
+    .. '"limit_month_total":{"used_ratio":1.2},"limit_month_code":{"used_ratio":0.3}}}'
+)
+assert(labels(kimi_map) == "session=90,week=50,month=0", labels(kimi_map))
+assert(kimi_map.windows[1].resets_at == now + 5 * 3600 and not kimi_map.windows[2].resets_at)
+local kimi_counts = row(
+  "kimi",
+  '{"usage":{"limit":100,"remaining":30,"reset_at":"2026-10-08T00:00:00Z"},"limits":['
+    .. '{"window":{"duration":5,"timeUnit":"TIME_UNIT_HOUR"},"detail":{"limit":10,"used":4}},'
+    .. '{"window":{"duration":18000,"timeUnit":"TIME_UNIT_SECOND"},"detail":{"limit":10,"used":1}}]}'
+)
+assert(labels(kimi_counts) == "week=30,session=60,limit 2=90", labels(kimi_counts))
+assert(kimi_counts.windows[1].resets_at == q.epoch("2026-10-08T00:00:00Z"))
+local kimi_both = row("kimi", read("tests/fixtures/providers/kimi.json"))
+assert(labels(kimi_both) == "session=75,week=8,limit 2=80", labels(kimi_both))
+local kimi_borrow = row(
+  "kimi",
+  '{"usages":{"limit_7d":{"used_ratio":0.9}},"usage":{"limit":2,"used":1,"resetAt":"2026-10-08T00:00:00Z"}}'
+)
+assert(labels(kimi_borrow) == "week=10", labels(kimi_borrow))
+assert(kimi_borrow.windows[1].resets_at == q.epoch("2026-10-08T00:00:00Z"), "reset borrowed")
+local kimi_empty = row("kimi", '{"usages":{},"limits":[],"goods_version":"v1"}')
+assert(kimi_empty.status == "fresh" and kimi_empty.note == "no quota", tostring(kimi_empty.note))
+assert(status("kimi", "200", '{"usage":{"limit":0}}') == "no quota in: usage")
+
+local function devin(plan_status, plan_info)
+  return row(
+    "devin",
+    '{"userStatus":{"planStatus":'
+      .. plan_status
+      .. '},"planInfo":'
+      .. (plan_info or '{"billingStrategy":"BILLING_STRATEGY_QUOTA","hideDailyQuota":false}')
+      .. "}"
+  )
+end
+local devin_fixture = row("devin", read("tests/fixtures/providers/devin.json"))
+assert(labels(devin_fixture) == "week=40,day=0", "an omitted percent with a reset is 0 left")
+assert(devin_fixture.note == "2.50 USD left", devin_fixture.note)
+local no_reset =
+  devin('{"weeklyQuotaRemainingPercent":70}', '{"billingStrategy":"BILLING_STRATEGY_QUOTA"}')
+assert(labels(no_reset) == "week=70" and not no_reset.windows[1].resets_at, labels(no_reset))
+assert(
+  status(
+    "devin",
+    "200",
+    '{"userStatus":{"planStatus":{"weeklyQuotaResetAtUnix":"0"}},'
+      .. '"planInfo":{"billingStrategy":"BILLING_STRATEGY_QUOTA"}}'
+  ) == "no quota in: planInfo, userStatus",
+  "a zero reset with no percent is no window"
+)
+local finished =
+  devin('{"weeklyQuotaRemainingPercent":5,"weeklyQuotaResetAtUnix":' .. (now - 1) .. "}")
+assert(#finished.windows == 0, "a finished cycle is no window")
+local hidden = devin(
+  '{"weeklyQuotaRemainingPercent":5,"dailyQuotaRemainingPercent":9}',
+  '{"billingStrategy":"BILLING_STRATEGY_QUOTA","hideDailyQuota":true}'
+)
+assert(labels(hidden) == "week=5", labels(hidden))
+assert(
+  labels(devin('{"weeklyQuotaRemainingPercent":40.5,"dailyQuotaRemainingPercent":"9"}')) == "day=9"
+)
+local credits =
+  devin('{"overageBalanceMicros":1000000}', '{"billingStrategy":"BILLING_STRATEGY_CREDITS"}')
+assert(credits.status == "fresh" and credits.note == "1.00 USD left", credits.note)
+assert(devin("{}", "{}").note == "no quota")
+
+local cursor = q.row(
+  "cursor",
+  "200",
+  '{"usage":' .. read("tests/fixtures/providers/cursor-usage.json") .. ',"sand":null}',
+  now
+)
+assert(
+  labels(cursor) == "included usage=60,auto usage=88,API usage=30,spend limit=75",
+  labels(cursor)
+)
+local pooled = row(
+  "cursor",
+  '{"usage":{"spendLimitUsage":{"individualLimit":400,"individualRemaining":100}},'
+    .. '"sand":{"uses_pooled_enterprise_allowance":true,"usage_percent":5}}'
+)
+assert(labels(pooled) == "spend limit=25", labels(pooled))
+
+local alibaba =
+  row("alibaba", '{"per1WeekPercentage":"35","limits":[{"model":"m","quota":{"usedPercent":30}}]}')
+assert(labels(alibaba) == "week=65,m=70", labels(alibaba))
+
+local function higgsfield(balance, items)
+  return row(
+    "higgsfield",
+    '{"status":{"credits":' .. balance .. '},"transactions":' .. items .. "}"
+  )
+end
+local GRANT =
+  '{"action":"grant","display_name":" Subscription Credits ","created_at":"2026-10-01T00:00:00Z","credits":100}'
+local SPEND =
+  '{"action":"spend","display_name":"Video","created_at":"2026-10-02T00:00:00Z","credits":-20}'
+assert(labels(higgsfield(80, "[" .. GRANT .. "," .. SPEND .. "]")) == "credits=80")
+local drifted = higgsfield(70, "[" .. GRANT .. "," .. SPEND .. "]")
+assert(
+  #drifted.windows == 0 and drifted.note == "70 credits",
+  "a balance off the grant is no window"
+)
+assert(#higgsfield(180, "[" .. GRANT .. "," .. GRANT .. "]").windows == 0, "two grants")
+assert(#higgsfield(80, '{"items":[' .. GRANT .. ',{"action":"spend","credits":-20}]}').windows == 0)
+assert(#higgsfield(100, "null").windows == 0)
+local bare_spend = '{"created_at":"2026-10-02T00:00:00Z","credits":-20}'
+assert(
+  labels(higgsfield(80, "[" .. GRANT .. "," .. bare_spend .. "]")) == "credits=80",
+  "a debit needs no name"
+)
+
+local inactive = row("muse", '{"is_subs_active":false,"subs_usage":{"weekly":{"used_percent":1}}}')
+assert(inactive.status == "fresh" and inactive.note == "no active subscription")
+local muse = row(
+  "muse",
+  '{"is_subs_active":true,"subs_usage":{"window":{"used_percent":150,"window_duration_mins":90},'
+    .. '"weekly":{"used_percent":10,"resets_at":'
+    .. (now - 1)
+    .. "}}}"
+)
+assert(labels(muse) == "1.5h window=0", labels(muse))
+assert(status("muse", "deferred") == "read deferred" and status("alibaba", "exit 2") == "exit 2")
+
 print("Quota frame and provider tests passed")
 
 local bodies = {}
@@ -208,6 +334,14 @@ local FIXTURES = {
   "elevenlabs",
   "commandcode",
   "commandcode-whoami",
+  "cursor-usage",
+  "cursor-sand",
+  "kimi",
+  "devin",
+  "bl",
+  "higgsfield-status",
+  "higgsfield-transactions",
+  "muse",
 }
 for _, name in ipairs(FIXTURES) do
   bodies[#bodies + 1] =
