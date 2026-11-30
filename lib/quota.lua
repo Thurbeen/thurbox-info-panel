@@ -164,10 +164,11 @@ end
 --- midnight), or from a number of seconds or milliseconds. Nil otherwise.
 function quota.epoch(s)
   if type(s) == "number" then
-    if s ~= s or s <= 0 then
+    local seconds = s > 1e12 and s / 1000 or s
+    if not (seconds > 0 and seconds < 1e11) then
       return nil
     end
-    return math.floor(s > 1e12 and s / 1000 or s)
+    return math.floor(seconds)
   end
   if type(s) ~= "string" then
     return nil
@@ -310,7 +311,8 @@ local function codex(data, at)
         or seconds and string.format("%gh window", seconds / 3600)
         or (index == 1 and "session" or "week")
       local after = number(raw.reset_after_seconds)
-      local resets_at = quota.epoch(raw.reset_at) or (after and at and at + math.floor(after))
+      local relative = after and after >= 0 and after < 1e10 and at
+      local resets_at = quota.epoch(raw.reset_at) or (relative and at + math.floor(after))
       windows[#windows + 1] = used_window(prefix .. label, raw.used_percent, resets_at)
     end
   end

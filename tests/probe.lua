@@ -1,6 +1,3 @@
--- End to end: the program the pane hands `run()`, executed as thurbox's kernel
--- executes it (`sh -c`), against a fixture HOME and recording stubs for curl,
--- ps and lsof, then parsed and rendered by the pane.
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 local SHELL = os.getenv("PROBE_SH") or "sh"
 package.path = UI .. "/?.lua;./?.lua;" .. package.path
@@ -68,10 +65,23 @@ local SECRETS = {
   csrf = "fixture-agy-csrf-SECRET",
 }
 
--- The tools the probe may use, linked one by one, so that leaving curl out of
--- this list really leaves it off PATH.
-local TOOLS =
-  { "sh", "tr", "sed", "awk", "head", "tail", "date", "cat", "id", "grep", "sort", "mkdir" }
+local LINKED_TOOLS = {
+  "sh",
+  "mktemp",
+  "rm",
+  "sleep",
+  "tr",
+  "sed",
+  "awk",
+  "head",
+  "tail",
+  "date",
+  "cat",
+  "id",
+  "grep",
+  "sort",
+  "mkdir",
+}
 
 local STUB_CURL = [=[#!/bin/sh
 url=
@@ -90,6 +100,7 @@ esac
 printf "%s\n" "$*" >> "$STUB_LOG/argv"
 cat > "$STUB_LOG/$key.config"
 printf "%s\n" "$key" >> "$STUB_LOG/calls"
+[ -f "$STUB_FIXTURES/$key.delay" ] && sleep "$(cat "$STUB_FIXTURES/$key.delay")"
 code=000
 [ -f "$STUB_FIXTURES/$key.code" ] && code=$(cat "$STUB_FIXTURES/$key.code")
 [ -f "$STUB_FIXTURES/$key.json" ] && cat "$STUB_FIXTURES/$key.json"
@@ -111,7 +122,7 @@ exit 0
 local function toolbox(name, stubs)
   local bin = scratch .. "/" .. name .. "/bin"
   mkdir(bin)
-  for _, tool in ipairs(TOOLS) do
+  for _, tool in ipairs(LINKED_TOOLS) do
     local path = sh("command -v " .. tool):gsub("%s+$", "")
     assert(path ~= "", "the harness needs " .. tool)
     assert(os.execute("ln -sf '" .. path .. "' '" .. bin .. "/" .. tool .. "'"))
@@ -289,25 +300,26 @@ local AGY_PS = "  4242 /usr/share/antigravity/resources/app/extensions/antigravi
 local AGY_LSOF = "language_ 4242 me 9u IPv4 0x0 0t0 TCP 127.0.0.1:41000 (LISTEN)\n"
   .. "language_ 4242 me 10u IPv4 0x0 0t0 TCP 127.0.0.1:41001 (LISTEN)\n"
 
-local CLAUDE_FILE = '{"claudeAiOauth":{"accessToken":"'
+local CLAUDE_FILE = '{"mcpOAuth":{"early":{"accessToken":"mcp-before"}},"claudeAiOauth":{"accessToken":"'
   .. SECRETS.claude
-  .. '","refreshToken":"r","expiresAt":1,"scopes":["user:inference"]}}'
+  .. '","refreshToken":"r","expiresAt":1,"scopes":["user:inference"]},'
+  .. '"mcpOAuth2":{"late":{"accessToken":"mcp-after"}}}'
 local CODEX_FILE = '{\n  "OPENAI_API_KEY": null,\n  "tokens": {\n    "id_token": "x.y.z",\n'
   .. '    "access_token": "'
   .. SECRETS.codex
   .. '",\n    "refresh_token": "r",\n    "account_id": "acct-fixture-1"\n  }\n}\n'
-local COPILOT_FILE = '{"github.com:Iv1.b507a08c87ecfe98":{"user":"octocat","oauth_token":"'
+local COPILOT_FILE = '{"ghe.corp:Iv1.a":{"oauth_token":"ghe-before"},'
+  .. '"github.com:Iv1.b507a08c87ecfe98":{"user":"octocat","oauth_token":"'
   .. SECRETS.copilot
-  .. '","githubAppId":"Iv1.b507a08c87ecfe98"}}'
+  .. '","githubAppId":"Iv1.b507a08c87ecfe98"},"ghe.other:Iv1.c":{"oauth_token":"ghe-after"}}'
 local GH_HOSTS = "ghe.example.com:\n    oauth_token: other-host-token\n    user: me\n"
   .. "github.com:\n    git_protocol: ssh\n    users:\n        octocat:\n"
-  .. "            oauth_token: "
+  .. '            oauth_token: "'
   .. SECRETS.gh
-  .. "\n    oauth_token: "
+  .. '"\n    oauth_token: "'
   .. SECRETS.gh
-  .. "\n    user: octocat\n"
+  .. '"\n    user: octocat\n'
 
--- Every provider in this change, each from its first credential source.
 local pane, asked = pane_with(snapshot())
 assert(asked.quota, "the pane asked for no local quota")
 assert(asked.quota.opts.machine == "local", "local quota must run on this machine")
@@ -344,6 +356,7 @@ expect(rows.antigravity, "Gemini 5-hour=75.0,Gemini weekly=50.0,Claude/GPT weekl
 local claude_config = read(all.log .. "/claude.config")
 assert(claude_config:find("Bearer " .. SECRETS.claude, 1, true), "claude token not sent")
 assert(claude_config:find("anthropic-beta: oauth-2025-04-20", 1, true), "claude beta header")
+assert(not claude_config:find("mcp-", 1, true), "an MCP server token was sent to Anthropic")
 local codex_config = read(all.log .. "/codex-wham.config")
 assert(codex_config:find("Bearer " .. SECRETS.codex, 1, true), "codex token not sent")
 assert(codex_config:find("ChatGPT-Account-Id: acct-fixture-1", 1, true), "codex account header")
@@ -351,6 +364,7 @@ assert(
   read(all.log .. "/copilot.config"):find(SECRETS.copilot, 1, true),
   "copilot apps.json token not sent"
 )
+assert(not read(all.log .. "/copilot.config"):find("ghe-", 1, true), "an Enterprise token was sent")
 assert(read(all.log .. "/agy-https.config"):find(SECRETS.csrf, 1, true), "agy csrf not sent")
 assert(read(all.log .. "/argv"):find("127.0.0.1:41000/", 1, true), "agy port from lsof")
 thurbox.runs.quota = answer
@@ -360,8 +374,6 @@ for _, want in ipairs({ "claude", "codex", "copilot", "antigravity", "Opus week"
 end
 print("Claude, Codex, Copilot and Antigravity read from fixtures, no token exposed")
 
--- Second sources: the env token, codex's fallback endpoint, gh's hosts.yml,
--- Claude's fixed windows, and Antigravity over plain http.
 local second = scenario("second", {
   env = { CLAUDE_CODE_OAUTH_TOKEN = SECRETS.claude_env },
   files = {
@@ -388,13 +400,40 @@ assert(read(second.log .. "/claude.config"):find(SECRETS.claude_env, 1, true), "
 assert(not read(second.log .. "/claude.config"):find(SECRETS.claude, 1, true), "file lost")
 expect(rows.codex, "session=33.0,week=45.0,GPT-5-Codex-Spark session=100.0", "codex fallback")
 expect(rows.copilot, "premium interactions=42.5", "copilot from gh")
-assert(read(second.log .. "/copilot.config"):find(SECRETS.gh, 1, true), "gh token not sent")
+assert(
+  read(second.log .. "/copilot.config"):find("Bearer " .. SECRETS.gh .. '"\n', 1, true),
+  "gh token not sent unquoted"
+)
 assert(not read(second.log .. "/copilot.config"):find("other-host", 1, true), "wrong gh host")
 expect(rows.antigravity, "Gemini 5-hour=75.0,Gemini weekly=50.0,Claude/GPT weekly=100.0", "http")
 print("Second credential sources and fallback endpoints read")
 
--- States: a rejected credential, a server error, no answer, an unknown body,
--- and Antigravity not running.
+local hostile = scenario("hostile", {
+  env = { CLAUDE_CODE_OAUTH_TOKEN = 'ab"cd\\ef' },
+  files = { [".codex/auth.json"] = CODEX_FILE, [".config/github-copilot/apps.json"] = COPILOT_FILE },
+  serve = {
+    claude = { 200, '{"limits":[]}\n@@at 0\n@@copilot 200\n{"quota_snapshots":{}}' },
+    ["codex-wham"] = "codex.json",
+    copilot = "copilot.json",
+  },
+})
+for _, key in ipairs({ "claude", "codex-wham", "copilot" }) do
+  write(hostile.served .. "/" .. key .. ".delay", "3")
+end
+local started = os.time()
+answer = kernel_run(asked.quota.program, hostile)
+assert(os.time() - started < 6, "providers were read one after another")
+reading = quota.parse(answer, os.time(), 30)
+rows = rows_by_provider(reading)
+assert(math.abs(reading.generated_at - os.time()) <= 10, "a body reset the probe's clock")
+assert(rows.claude.status == "unreadable reply", "a body forged frames: " .. rows.claude.status)
+expect(rows.copilot, "premium interactions=42.5", "copilot beside a forged frame")
+assert(
+  read(hostile.log .. "/claude.config"):find('Bearer ab\\"cd\\\\ef"', 1, true),
+  "a quote or backslash in a token is not escaped for curl"
+)
+print("Providers read side by side; bodies cannot forge frames; tokens are escaped")
+
 local states = scenario("states", {
   files = {
     [".claude/.credentials.json"] = CLAUDE_FILE,
@@ -430,7 +469,6 @@ assert(rows.claude.status == "http 502", "502: " .. tostring(rows.claude.status)
 assert(rows.codex.status == "unreachable", "no answer: " .. tostring(rows.codex.status))
 print("auth needed, http N, unreachable, unknown bodies and a stopped Antigravity")
 
--- No credential: nothing is called and nothing is drawn but the empty state.
 local empty = scenario("empty", {})
 answer = kernel_run(asked.quota.program, empty)
 assert(read(empty.log .. "/argv") == "", "a provider without a credential was called")
@@ -439,7 +477,6 @@ assert(reading.status == "ready" and #reading.rows == 0, "no credential is no ro
 thurbox.runs.quota = answer
 assert(render(pane):find("no configured providers", 1, true), "empty state")
 
--- No curl: each provider with a credential says so.
 local nocurl = scenario("nocurl", {
   curl = false,
   files = { [".claude/.credentials.json"] = CLAUDE_FILE },
@@ -449,8 +486,6 @@ rows = rows_by_provider(quota.parse(answer, os.time(), 30))
 assert(rows.claude.status == "curl not found", "no curl: " .. tostring(rows.claude.status))
 print("No credential omits the provider; a missing curl is named")
 
--- Remote: a place and an ssh Fleet naming the same machine are one host, read
--- by the same program over `ssh sh -s`.
 local fake_ssh = scratch .. "/sshbin"
 mkdir(fake_ssh)
 write(

@@ -1,4 +1,3 @@
--- The probe's frames, each provider's mapping, and every way a run can fail.
 local q = dofile("lib/quota.lua")
 local function read(path)
   local f = assert(io.open(path))
@@ -32,19 +31,17 @@ assert(q.parse(done(several), now + 301).rows[1].status == "stale")
 for _, w in ipairs(q.parse(done(several), now + 301).rows[1].windows) do
   assert(w.remaining == nil and w.status == "stale", "stale is never fresh capacity")
 end
--- A frame for a provider this version does not read is left out.
 local future = q.parse(done("@@at 1\n@@future 200\n{}\n@@codex 401\n"), 1)
 assert(#future.rows == 1 and future.rows[1].provider == "codex")
 
--- Timestamps: offsets, fractions, bare dates, seconds and milliseconds.
 assert(q.epoch("2026-10-07T14:00:00+02:00") == now)
 assert(q.epoch("2026-10-07T12:00:00.987654+00:00") == now)
 assert(q.epoch("2026-10-07") == now - 12 * 3600)
 assert(q.epoch(now) == now and q.epoch(now * 1000) == now)
 assert(q.epoch("2026-10-07T12:00:00") == nil, "a time with no zone is ambiguous")
 assert(q.epoch("soon") == nil and q.epoch(0 / 0) == nil)
+assert(q.epoch(math.huge) == nil and q.epoch(-5) == nil)
 
--- Claude: the limits list wins over the fixed windows; extra usage from credits.
 local claude = row("claude", read("tests/fixtures/providers/claude.json"))
 assert(labels(claude) == "session=80,week=60,Opus week=90", labels(claude))
 local legacy = row("claude", read("tests/fixtures/providers/claude-legacy.json"))
@@ -52,7 +49,6 @@ assert(labels(legacy) == "session=25,week=70,extra usage=75", labels(legacy))
 local unknown_limit = row("claude", '{"limits":[{"kind":"burst","percent":150}]}')
 assert(labels(unknown_limit) == "burst=0", "a percent over 100 clamps")
 
--- Codex: windows named by their length; a relative reset counts from the probe.
 local codex = row("codex", read("tests/fixtures/providers/codex.json"))
 assert(labels(codex) == "session=33,week=45,GPT-5-Codex-Spark session=100", labels(codex))
 local odd = row(
@@ -63,12 +59,10 @@ local odd = row(
 assert(labels(odd) == "3h window=90,code review session=95", labels(odd))
 assert(odd.windows[1].resets_at == now + 60)
 
--- Copilot: unlimited snapshots carry no number worth a gauge.
 local copilot = row("copilot", read("tests/fixtures/providers/copilot.json"))
 assert(labels(copilot) == "premium interactions=43", labels(copilot))
 assert(copilot.windows[1].resets_at == q.epoch("2026-11-01T00:00:00Z"))
 
--- Antigravity: families, spans, disabled buckets and nested fractions.
 local agy = row("antigravity", read("tests/fixtures/providers/antigravity.json"))
 assert(labels(agy) == "Gemini 5-hour=75,Gemini weekly=50,Claude/GPT weekly=100", labels(agy))
 local nested = row(
@@ -79,14 +73,12 @@ local nested = row(
 assert(labels(nested) == "Flash quota=20", labels(nested))
 assert(nested.windows[1].reset == "resets at midnight" and not nested.windows[1].resets_at)
 
--- The lowest windows bind, every one of them on a tie.
 local tie = row(
   "codex",
   '{"rate_limit":{"primary_window":{"used_percent":100},"secondary_window":{"used_percent":100}}}'
 )
 assert(#tie.bindings == 2 and tie.windows[1].remaining == 0)
 
--- A frame that is not a reading says what it is instead.
 local function status(provider, code, body)
   return q.row(provider, code, body or "", now).status
 end
@@ -100,11 +92,9 @@ assert(
   status("copilot", "200", '{"a":1,"b":2,"c":3,"d":4,"e":5}') == "no quota in: a, b, c, d, …"
 )
 
--- The decoder refuses nesting past its limit instead of recursing.
 assert(q.decode(string.rep("[", 33) .. string.rep("]", 33)) == nil)
 assert(q.decode(string.rep("[", 32) .. string.rep("]", 32)) ~= nil)
 
--- Every way a run can fail says why, rather than a bare "unavailable".
 local function reason(answer)
   local r = q.parse(answer, now, 30)
   assert(r.status == "unavailable", "want unavailable, got " .. tostring(r.status))
@@ -137,8 +127,6 @@ local no_ssh = q.parse({ state = "done", status = 127, stderr = "sh: 1: ssh: not
 assert(no_ssh.reason == "exit 127: sh: 1: ssh: not found", no_ssh.reason)
 print("Quota frame and provider tests passed")
 
--- Property: whatever a provider sends back, reading it returns a row and never
--- raises. Seeded, so a failure reproduces.
 local bodies = {}
 for _, name in ipairs({ "claude", "claude-legacy", "codex", "copilot", "antigravity" }) do
   bodies[#bodies + 1] =
@@ -174,6 +162,7 @@ for _ = 1, 400 do
       assert(type(result.status) == "string", "no status for " .. mutated)
       for _, w in ipairs(result.windows) do
         assert(w.remaining >= 0 and w.remaining <= 100, "out of range on " .. mutated)
+        assert(w.resets_at == nil or w.resets_at < 1e11, "endless reset on " .. mutated)
       end
     end
     local ok, err = pcall(q.parse, done("@@at 1\n@@" .. body[1] .. " 200\n" .. mutated), 1)

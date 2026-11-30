@@ -139,8 +139,6 @@ local cases = {
     answer = { state = "done", status = 0, ok = true, stdout = "{", truncated = true },
     want = { "output truncated" },
   },
-  -- The probe reads this machine's accounts, so it must run in a local session
-  -- even while a remote one is selected.
   {
     name = "remote selected",
     remote = true,
@@ -215,8 +213,6 @@ for width = 19, 36 do
     print("FAIL narrow@" .. width .. ": " .. tostring(err))
   end
 end
--- A reset given as long text is shortened, never dropped, and a row with no
--- windows does not shape the layout of the rows that are drawn.
 local edges = table.concat({
   "@@at 1791374400",
   "@@codex 200",

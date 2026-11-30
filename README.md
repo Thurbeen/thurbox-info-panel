@@ -64,12 +64,13 @@ A pending fetch shows **loading**.
 | --- | --- | --- |
 | Claude | `CLAUDE_CODE_OAUTH_TOKEN`, `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json`, the macOS Keychain item | `api.anthropic.com/api/oauth/usage` |
 | Codex | `${CODEX_HOME:-~/.codex}/auth.json` | `chatgpt.com/backend-api/wham/usage`, then `codex/usage` |
-| Copilot | `~/.config/github-copilot/apps.json`, then the `github.com` token in gh's `hosts.yml` | `api.github.com/copilot_internal/user` |
+| Copilot | `~/.config/github-copilot/apps.json`, then the `github.com` token in gh's `hosts.yml` (gh keeps it there only when its keyring is off) | `api.github.com/copilot_internal/user` |
 | Antigravity | the running language server's port and CSRF token | its `RetrieveUserQuotaSummary`, on 127.0.0.1 |
 
 Thurbox runs the panel's program with `sh -c`. The program is one POSIX sh
 script, `lib/probe.lua`: it finds each credential, calls the provider, and
-prints one framed answer per provider. Lua reads the frames. A token goes to
+prints one framed answer per provider, asking every provider at once. Lua reads
+the frames. A token goes to
 curl only on its standard input (`curl -K -`), never as an argument, and never
 reaches the panel. The script never refreshes a credential: an expired one reads
 **auth needed** until the provider's own tool renews it.
@@ -126,7 +127,7 @@ its language server is not running. Otherwise its name line says what went wrong
 | --- | --- |
 | **auth needed** | the provider answered 401 or 403 |
 | **curl not found** | the machine has no `curl` |
-| **unreachable** | no answer within 10 seconds |
+| **unreachable** | no connection within 4 seconds, or no answer within 8 |
 | **http 500** | any other HTTP status |
 | **no quota in: a, b** | the answer held none of the expected fields; these are its keys |
 | **unreadable reply** | the answer was not JSON |
