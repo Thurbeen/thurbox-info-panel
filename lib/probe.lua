@@ -224,13 +224,17 @@ minimax() {
   esac
 }
 
-mimo_pi_key() {
-  key=$(entry_key "$1" "$pi_file" key)
-  if [ "$(printf "%s" "$entry" | field type)" = api_key ]; then printf "%s" "$key"; fi
+pi_typed_key() {
+  [ -r "$pi_file" ] || return 0
+  entry=$(entry "$1" < "$pi_file")
+  case " $2 :$(printf "%s" "$entry" | field type)" in
+    *" api_key "*:api_key) first_key key ;;
+    *" oauth "*:oauth) first_key access ;;
+  esac
 }
 mimo_token=$(literal "${MIMO_API_KEY:-}")
 for mimo_entry in xiaomi xiaomi-token-plan-sgp xiaomi-token-plan-cn xiaomi-token-plan-ams; do
-  [ -n "$mimo_token" ] || mimo_token=$(mimo_pi_key "$mimo_entry")
+  [ -n "$mimo_token" ] || mimo_token=$(pi_typed_key "$mimo_entry" api_key)
 done
 mimo() {
   [ -n "$mimo_token" ] || return 0
@@ -261,7 +265,7 @@ elevenlabs() {
   send elevenlabs elevenlabs_config 8 https://api.elevenlabs.io/v1/user/subscription
 }
 
-commandcode_token=$(entry_key commandcode "$pi_file" key access)
+commandcode_token=$(pi_typed_key commandcode "api_key oauth")
 [ -n "$commandcode_token" ] || commandcode_token=$(literal "${COMMAND_CODE_API_KEY:-}")
 [ -n "$commandcode_token" ] || commandcode_token=$(literal "${COMMANDCODE_API_KEY:-}")
 if [ -z "$commandcode_token" ] && [ -r "$HOME/.commandcode/auth.json" ]; then

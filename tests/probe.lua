@@ -588,6 +588,25 @@ assert_no_secret(mmx, answer)
 rows = rows_by_provider(quota.parse(answer, os.time(), 30))
 sent(mmx, "minimax", "Bearer " .. SECRETS.minimax_cli .. '"')
 assert(not rows.mimo, "a MiMo Pi entry must be an api_key")
+local pi_keys = scenario("pi-keys", {
+  files = {
+    [".pi/agent/auth.json"] = '{"xiaomi":{"type":"api_key","key":"'
+      .. SECRETS.mimo
+      .. '"},"commandcode":{"type":"oauth","key":"stale-api-key","access":"'
+      .. SECRETS.commandcode_pi
+      .. '"}}',
+  },
+  serve = { ["commandcode-whoami"] = "commandcode-whoami.json", commandcode = "commandcode.json" },
+})
+answer = kernel_run(asked.quota.program, pi_keys)
+assert_no_secret(pi_keys, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+assert(rows.mimo and rows.mimo.note == "no quota API", "a MiMo api_key in Pi is not read")
+sent(pi_keys, "commandcode-whoami", "Bearer " .. SECRETS.commandcode_pi .. '"')
+assert(
+  not read(pi_keys.log .. "/commandcode-whoami.config"):find("stale", 1, true),
+  "a Command Code oauth entry sent its key field"
+)
 local cn = scenario("mmx-cn", {
   files = { [".mmx/config.json"] = '{"region":"Cn","api_key":"' .. SECRETS.minimax_cli .. '"}' },
   serve = { ["minimax-cn"] = "minimax.json" },
