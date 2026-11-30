@@ -1,0 +1,1 @@
+{"userStatus":{"email":"user@example.com","teamsTier":"TEAMS_TIER_PRO","planStatus":{"weeklyQuotaRemainingPercent":40,"weeklyQuotaResetAtUnix":"1830600000","dailyQuotaResetAtUnix":"1830000000","overageBalanceMicros":"2500000"}},"planInfo":{"billingStrategy":"BILLING_STRATEGY_QUOTA","hideDailyQuota":false}}

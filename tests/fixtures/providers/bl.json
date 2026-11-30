@@ -1,0 +1,1 @@
+{"planName":"Coding Plan Pro","per1WeekPercentage":0.35,"per1WeekResetTime":1830600000000,"limits":[{"model":"qwen3-coder-plus","limit":{"percentRemaining":80,"resetAt":"2027-12-28T00:00:00Z"}},{"modelName":"qwen3-max","percentUsed":90}]}

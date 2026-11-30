@@ -75,6 +75,14 @@ local SECRETS = {
   elevenlabs = "fixture-elevenlabs-env-SECRET",
   commandcode = "fixture-commandcode-cli-SECRET",
   commandcode_pi = "fixture-commandcode-pi-SECRET",
+  cursor = "fixture-cursor-editor-SECRET",
+  cursor_cli = "fixture-cursor-cli-SECRET",
+  kimi = "fixture-kimi-pi-SECRET",
+  kimi_cli = "fixture-kimi-code-SECRET",
+  devin = "devin-session-token$fixture.devin-env.SECRET",
+  devin_file = "fixture-devin-file-SECRET",
+  muse = "fixture-muse-auth-SECRET",
+  muse_minted = "MUSE-MINTED-MODEL-KEY-SECRET",
 }
 
 local LINKED_TOOLS = {
@@ -93,6 +101,8 @@ local LINKED_TOOLS = {
   "grep",
   "sort",
   "mkdir",
+  "mv",
+  "cksum",
 }
 
 local STUB_CURL = [=[#!/bin/sh
@@ -114,6 +124,12 @@ case $url in
   https://api.elevenlabs.io/v1/user/subscription) key=elevenlabs ;;
   "https://api.commandcode.ai/alpha/whoami?limits=1") key=commandcode-whoami ;;
   https://api.commandcode.ai/alpha/billing/credits*) key=commandcode ;;
+  https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage) key=cursor-usage ;;
+  https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus) key=cursor-sand ;;
+  https://api.kimi.com/coding/v1/usages) key=kimi ;;
+  https://api.kimi.ai/coding/v1/usages) key=kimi-ai ;;
+  https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus) key=devin ;;
+  https://api.meta.ai/muse-code/key) key=muse ;;
   https://127.0.0.1:*) key=agy-https ;;
   http://127.0.0.1:*) key=agy-http ;;
   *) key=unknown ;;
@@ -122,6 +138,10 @@ printf "%s\n" "$*" >> "$STUB_LOG/argv"
 cat > "$STUB_LOG/$key.config"
 printf "%s\n" "$key" >> "$STUB_LOG/calls"
 [ -f "$STUB_FIXTURES/$key.delay" ] && sleep "$(cat "$STUB_FIXTURES/$key.delay")"
+if [ -f "$STUB_FIXTURES/$key.deny" ] && grep -q -F -f "$STUB_FIXTURES/$key.deny" "$STUB_LOG/$key.config"; then
+  printf "{}\n401"
+  exit 0
+fi
 code=000
 [ -f "$STUB_FIXTURES/$key.code" ] && code=$(cat "$STUB_FIXTURES/$key.code")
 [ -f "$STUB_FIXTURES/$key.json" ] && cat "$STUB_FIXTURES/$key.json"
@@ -138,6 +158,29 @@ local STUB_LSOF = [=[#!/bin/sh
 printf "%s\n" "$*" >> "$STUB_LOG/lsof"
 [ -f "$STUB_FIXTURES/lsof" ] && cat "$STUB_FIXTURES/lsof"
 exit 0
+]=]
+
+local STUB_SQLITE3 = [=[#!/bin/sh
+printf "sqlite3 %s\n" "$*" >> "$STUB_LOG/argv"
+sql=$(cat)
+printf "%s\n" "$sql" >> "$STUB_LOG/stdin"
+case $sql in
+  *"key = 'cursorAuth/accessToken' limit 1;"*) [ -f "$STUB_FIXTURES/cursor-token" ] && cat "$STUB_FIXTURES/cursor-token" ;;
+esac
+exit 0
+]=]
+
+local STUB_CLI = [=[#!/bin/sh
+tool=${0##*/}
+printf "%s %s\n" "$tool" "$*" >> "$STUB_LOG/argv"
+cat >> "$STUB_LOG/stdin"
+key=$tool-$1-$2
+printf "%s\n" "$key" >> "$STUB_LOG/calls"
+[ -f "$STUB_FIXTURES/$key.stderr" ] && cat "$STUB_FIXTURES/$key.stderr" >&2
+[ -f "$STUB_FIXTURES/$key.json" ] && cat "$STUB_FIXTURES/$key.json"
+code=0
+[ -f "$STUB_FIXTURES/$key.exit" ] && code=$(cat "$STUB_FIXTURES/$key.exit")
+exit "$code"
 ]=]
 
 local function toolbox(name, stubs)
@@ -182,9 +225,15 @@ local function scenario(name, spec)
   if spec.lsof then
     write(served .. "/lsof", spec.lsof)
   end
+  for file, content in pairs(spec.stub_files or {}) do
+    write(served .. "/" .. file, content)
+  end
   local stubs = { ps = STUB_PS, lsof = STUB_LSOF }
   if spec.curl ~= false then
     stubs.curl = STUB_CURL
+  end
+  for _, tool in ipairs(spec.tools or {}) do
+    stubs[tool] = tool == "sqlite3" and STUB_SQLITE3 or STUB_CLI
   end
   return {
     home = home,
@@ -220,7 +269,12 @@ local function kernel_run(program, s, prefix)
 end
 
 local function assert_no_secret(s, answer)
-  local seen = { argv = read(s.log .. "/argv"), ps = read(s.log .. "/ps") }
+  local seen = {
+    argv = read(s.log .. "/argv"),
+    ps = read(s.log .. "/ps"),
+    stdin = read(s.log .. "/stdin"),
+    cache = sh("cat '" .. s.home .. "'/.cache/thurbox-info-panel/* 2>/dev/null"),
+  }
   seen.stdout, seen.stderr = answer.stdout, answer.stderr
   for where, content in pairs(seen) do
     for name, secret in pairs(SECRETS) do
@@ -654,6 +708,164 @@ assert(not read(refused.log .. "/calls"):find("commandcode\n", 1, true), "credit
 assert(rows.opencode.status == "no quota in: plan, usage", "keys: " .. rows.opencode.status)
 assert(not rows.mimo, "no MiMo key, no MiMo row")
 print("New providers: auth needed, http N and the keys found")
+local CURSOR_DB = ".config/Cursor/User/globalStorage/state.vscdb"
+local KIMI_PI = '{"kimi-coding":{"type":"oauth","access":"'
+  .. SECRETS.kimi
+  .. '","refresh":"r","expires":1},"kimi":{"type":"api_key","key":"wrong-entry"}}'
+local KIMI_TOML = '[providers."managed:kimi-code"]\nbase_url = "https://api.kimi.ai/coding/v1/"\n\n'
+  .. '[providers."managed:kimi-code".oauth]\nstorage = "file"\nkey = \'oauth/kimi-intl\'\n'
+  .. 'oauth_host = "https://auth.kimi.ai" # region\n'
+local DEVIN_TOML = '# devin\nwindsurf_api_key = "'
+  .. SECRETS.devin_file
+  .. '"\n\n[ui]\nwindsurf_api_key = "section-key-ignored"\n'
+local MUSE_AUTH = '{"providers":{"meta":{"access_token":"'
+  .. SECRETS.muse
+  .. '","refresh_token":"r","storage":"file"}}}'
+
+local tools = scenario("tools", {
+  env = { WINDSURF_API_KEY = SECRETS.devin },
+  files = {
+    [CURSOR_DB] = "SQLite format 3",
+    [".pi/agent/auth.json"] = KIMI_PI,
+    [".config/muse/auth.json"] = MUSE_AUTH,
+  },
+  stub_files = {
+    ["cursor-token"] = '"' .. SECRETS.cursor .. '"\n',
+    ["bl-usage-token-plan.json"] = read(fixtures .. "bl.json"),
+    ["higgsfield-account-status.json"] = read(fixtures .. "higgsfield-status.json"),
+    ["higgsfield-account-transactions.json"] = read(fixtures .. "higgsfield-transactions.json"),
+  },
+  tools = { "sqlite3", "bl", "higgsfield" },
+  serve = {
+    ["cursor-usage"] = "cursor-usage.json",
+    ["cursor-sand"] = "cursor-sand.json",
+    kimi = "kimi.json",
+    devin = "devin.json",
+    muse = "muse.json",
+  },
+})
+answer = kernel_run(asked.quota.program, tools)
+assert(answer.status == 0, "probe failed: " .. answer.stderr)
+assert_no_secret(tools, answer)
+assert(not answer.stdout:find("acct_1", 1, true), "Muse's account record was relayed")
+reading = quota.parse(answer, os.time(), 30)
+rows = rows_by_provider(reading)
+expect(
+  rows.cursor,
+  "included usage=60.0,auto usage=88.0,API usage=30.0,spend limit=75.0,Grok Bot=70.0",
+  "cursor"
+)
+assert(rows.cursor.windows[1].resets_at == 1830672000, "cursor cycle end in ms")
+assert(rows.cursor.windows[5].resets_at == iso("2027-12-28T00:00:00Z"), "cursor Grok Bot reset")
+expect(rows.kimi, "session=75.0,week=8.0,limit 2=80.0", "kimi")
+assert(rows.kimi.windows[2].resets_at == iso("2028-01-04T00:00:00Z"), "kimi week reset")
+expect(rows.devin, "week=40.0,day=0.0", "devin")
+assert(rows.devin.windows[1].resets_at == 1830600000, "devin week reset")
+assert(rows.devin.note == "2.50 USD left", "devin note: " .. tostring(rows.devin.note))
+expect(rows.alibaba, "week=65.0,qwen3-coder-plus=80.0,qwen3-max=10.0", "alibaba")
+assert(rows.alibaba.windows[1].resets_at == 1830600000, "alibaba reset in ms")
+expect(rows.higgsfield, "credits=75.25", "higgsfield")
+assert(not rows.higgsfield.windows[1].resets_at, "a credit grant has no reset")
+assert(rows.higgsfield.note == "150.5 credits", "higgsfield: " .. tostring(rows.higgsfield.note))
+expect(rows.muse, "session=75.0,week=39.5", "muse")
+assert(rows.muse.windows[1].resets_at == 1830000000, "muse reset")
+local argv = read(tools.log .. "/argv")
+assert(argv:find("sqlite3 -readonly " .. tools.home .. "/" .. CURSOR_DB, 1, true), "sqlite3 argv")
+assert(argv:find("bl usage token-plan --output json", 1, true), "bl argv")
+assert(argv:find("higgsfield account status --json", 1, true), "higgsfield status argv")
+assert(argv:find("higgsfield account transactions --json --size 100", 1, true), "transactions")
+assert(
+  read(tools.log .. "/stdin"):find("from ItemTable where key = 'cursorAuth/accessToken'", 1, true)
+)
+sent(tools, "cursor-usage", "Bearer " .. SECRETS.cursor .. '"')
+sent(tools, "cursor-usage", "Connect-Protocol-Version: 1")
+sent(tools, "cursor-sand", "Bearer " .. SECRETS.cursor .. '"')
+sent(tools, "kimi", "Bearer " .. SECRETS.kimi .. '"')
+sent(tools, "devin", '\\"apiKey\\":\\"' .. SECRETS.devin .. '\\"')
+assert(not read(tools.log .. "/devin.config"):find("Authorization", 1, true), "devin key in body")
+sent(tools, "muse", "Bearer " .. SECRETS.muse .. '"')
+sent(tools, "muse", "x-api-version: 1.0.0")
+thurbox.runs.quota = answer
+screen = render(pane)
+for _, want in ipairs({ "cursor", "Grok Bot", "kimi", "devin", "alibaba", "150.5 credits", "muse" }) do
+  assert(screen:find(want, 1, true), "screen lacks " .. want .. ":\n" .. screen)
+end
+local again = kernel_run(asked.quota.program, tools)
+assert_no_secret(tools, again)
+local _, muse_calls = read(tools.log .. "/calls"):gsub("muse\n", "")
+assert(muse_calls == 1, "Muse was asked again within 300 s: " .. muse_calls)
+expect(rows_by_provider(quota.parse(again, os.time(), 30)).muse, "session=75.0,week=39.5", "replay")
+print("Cursor, Kimi, Devin, Alibaba, Higgsfield and Muse read; Muse's minted key stripped")
+
+local tools_second = scenario("tools-second", {
+  env = { WINDSURF_API_KEY = SECRETS.devin, META_API_KEY = SECRETS.muse },
+  files = {
+    [CURSOR_DB] = "SQLite format 3",
+    [".config/cursor/auth.json"] = '{"accessToken":"'
+      .. SECRETS.cursor_cli
+      .. '","refreshToken":"r"}',
+    [".pi/agent/auth.json"] = KIMI_PI,
+    [".kimi-code/config.toml"] = KIMI_TOML,
+    [".kimi-code/credentials/kimi-intl.json"] = '{"access_token":"'
+      .. SECRETS.kimi_cli
+      .. '","expires_at":1,"refresh_token":"r"}',
+    [".local/share/devin/credentials.toml"] = DEVIN_TOML,
+  },
+  stub_files = {
+    ["cursor-token"] = SECRETS.cursor .. "\n",
+    ["cursor-usage.deny"] = SECRETS.cursor,
+    ["kimi.deny"] = SECRETS.kimi,
+    ["devin.deny"] = SECRETS.devin,
+    ["higgsfield-account-status.stderr"] = "Error: Not logged in. Run higgsfield auth login\n",
+    ["higgsfield-account-status.exit"] = "1",
+    ["bl-usage-token-plan.stderr"] = "boom\n",
+    ["bl-usage-token-plan.exit"] = "2",
+  },
+  tools = { "sqlite3", "bl", "higgsfield" },
+  serve = {
+    ["cursor-usage"] = "cursor-usage.json",
+    ["kimi-ai"] = { 200, '{"usages":{"limit_7d":{"used_ratio":"0.5"}}}' },
+    devin = {
+      200,
+      '{"userStatus":{"planStatus":{}},"planInfo":{"billingStrategy":"BILLING_STRATEGY_CREDITS"}}',
+    },
+    muse = { 401, '{"error":"bad token","api_key":"' .. SECRETS.muse_minted .. '"}' },
+  },
+})
+answer = kernel_run(asked.quota.program, tools_second)
+assert_no_secret(tools_second, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+expect(rows.cursor, "included usage=60.0,auto usage=88.0,API usage=30.0,spend limit=75.0", "cli")
+sent(tools_second, "cursor-usage", "Bearer " .. SECRETS.cursor_cli .. '"')
+expect(rows.kimi, "week=50.0", "kimi code")
+sent(tools_second, "kimi-ai", "Bearer " .. SECRETS.kimi_cli .. '"')
+assert(rows.devin.status == "fresh" and rows.devin.note == "no quota", "devin credits plan")
+sent(tools_second, "devin", '\\"apiKey\\":\\"' .. SECRETS.devin_file .. '\\"')
+assert(rows.muse.status == "auth needed", "muse 401: " .. rows.muse.status)
+assert(rows.higgsfield.status == "auth needed", "higgsfield: " .. rows.higgsfield.status)
+assert(rows.alibaba.status == "exit 2", "bl: " .. rows.alibaba.status)
+assert(
+  not read(tools_second.log .. "/calls"):find("transactions", 1, true),
+  "after a failed status"
+)
+print("Second sources after a 401, the Kimi .ai region, CLI failures and Muse's refusal")
+
+local notools = scenario("notools", {
+  env = { META_API_KEY = SECRETS.muse },
+  curl = false,
+  files = {
+    [CURSOR_DB] = "SQLite format 3",
+    [".local/share/devin/credentials.toml"] = DEVIN_TOML,
+  },
+})
+answer = kernel_run(asked.quota.program, notools)
+assert_no_secret(notools, answer)
+rows = rows_by_provider(quota.parse(answer, os.time(), 30))
+assert(rows.cursor.status == "sqlite3 not found", "cursor: " .. rows.cursor.status)
+assert(rows.devin.status == "curl not found", "devin: " .. rows.devin.status)
+assert(rows.muse.status == "curl not found", "muse: " .. rows.muse.status)
+assert(not rows.alibaba and not rows.higgsfield and not rows.kimi, "no CLI or key, no row")
+print("A missing sqlite3 or curl is named; no CLI omits Alibaba and Higgsfield")
 
 local hostile = scenario("hostile", {
   env = { CLAUDE_CODE_OAUTH_TOKEN = 'ab"cd\\ef' },
