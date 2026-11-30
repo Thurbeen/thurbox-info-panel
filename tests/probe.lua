@@ -133,9 +133,6 @@ local function toolbox(name, stubs)
   return bin
 end
 
---- A scenario: a HOME with credential files, the stub fixtures it serves, and
---- the recorded calls. `files` maps a HOME-relative path to its content;
---- `serve` maps a stub key to a fixture file or `{ code, body }`.
 local function scenario(name, spec)
   local root = scratch .. "/" .. name
   local home, served, log = root .. "/home", root .. "/served", root .. "/log"

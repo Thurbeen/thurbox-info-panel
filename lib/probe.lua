@@ -141,7 +141,12 @@ readers=antigravity
 [ -n "$copilot_token" ] && readers="copilot $readers"
 [ -n "$codex_token" ] && readers="codex $readers"
 [ -n "$claude_token" ] && readers="claude $readers"
-if answers=$(mktemp -d 2>/dev/null); then
+answers=$(mktemp -d 2>/dev/null) || {
+  answers=${TMPDIR:-/tmp}/quota-probe.$$
+  mkdir -m 700 "$answers" 2>/dev/null || answers=
+}
+if [ -n "$answers" ]; then
+  trap "rm -rf \"$answers\"" EXIT
   for reader in $readers; do
     "$reader" > "$answers/$reader" &
   done
