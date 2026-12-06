@@ -86,12 +86,6 @@ TB="$ROOT/tb"
 python3 "$REPO/scripts/interface.py" "$TB" >/dev/null
 UI="$TB/ui"
 sed -i "s/slot = \"info\", len = 44/slot = \"info\", len = $INFO_COLS/" "$UI/layout.lua"
-if [ -n "${MODELINE:-}" ]; then
-  mkdir -p "$UI/thurbox-modeline"
-  cp -r "$MODELINE/." "$UI/thurbox-modeline/"
-  printf '[[mod]]\nsrc = "git+file://%s"\nfile = "thurbox-modeline/plugins/88_modeline.lua"\n' \
-    "$MODELINE" >>"$UI/mods.toml"
-fi
 python3 - "$UI/thurbox-info-panel/info_panel.lua" "$REPO/tests/fixtures/several.txt" <<'MOCK'
 import re, sys, time
 pane, fixture = sys.argv[1:]
@@ -113,6 +107,9 @@ open(pane, "w").write(source)
 MOCK
 printf '[features]\nversion_check = false\nauto_update = false\nnotifications = false\n' >"$TB/config/settings.toml"
 printf '{"theme": "%s"}\n' "${THEME:-doom}" >"$TB/config/interface.json"
+if [ -n "${LEAN:-}" ]; then
+  printf '{"settings": {"info.lean": true}}\n' >"$TB/config/ui.json"
+fi
 
 cat >"$ROOT/run.sh" <<RUN
 export TERM=xterm-256color COLORTERM=truecolor SHELL=/bin/sh PS1='\$ '

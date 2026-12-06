@@ -9,7 +9,6 @@ local ui = require("lib.ui")
 local widgets = require("lib.widgets")
 
 local NAME = "info"
-local MODELINE = "modeline"
 
 local BORDERS = 2
 local AUTOMATION_ROWS = 5
@@ -27,13 +26,13 @@ local function inner_width(width)
   return math.max(1, (width or 0) - BORDERS)
 end
 
-local function modeline_shown()
-  for _, mod in ipairs((thurbox and thurbox.mods) or {}) do
-    if mod.name == MODELINE and not mod.error then
-      return true
+local function setting(id, fallback)
+  for _, entry in ipairs((thurbox and thurbox.registry or {}).settings or {}) do
+    if entry.plugin == NAME and entry.id == id and type(entry.value) == type(fallback) then
+      return entry.value
     end
   end
-  return false
+  return fallback
 end
 
 local function human_bytes(bytes)
@@ -262,15 +261,6 @@ end
 local ACCOUNT_HOMES = { claude = true, codex = true }
 local ACCOUNT_NAME_COLS = 32
 
-local function accounts_setting()
-  for _, setting in ipairs((thurbox and thurbox.registry or {}).settings or {}) do
-    if setting.plugin == NAME and setting.id == "accounts" and type(setting.value) == "string" then
-      return setting.value
-    end
-  end
-  return ""
-end
-
 local function extra_accounts(value)
   local words, seen = {}, {}
   for entry in value:gmatch("[^;]+") do
@@ -291,7 +281,7 @@ local function extra_accounts(value)
 end
 
 local function local_probe()
-  local words = extra_accounts(accounts_setting())
+  local words = extra_accounts(setting("accounts", ""))
   if #words == 0 then
     return host_quota.PROBE
   end
@@ -500,7 +490,7 @@ local function cols(spans)
   return total
 end
 
-local function session_lines(session, own, room, beside_modeline)
+local function session_lines(session, own, room, lean)
   local status = session.status or "idle"
   local spec = theme.status(status)
   local lines = {}
@@ -517,7 +507,7 @@ local function session_lines(session, own, room, beside_modeline)
     lines[#lines + 1] = clip({ place }, room)
   end
   local agent = own and own.agent or {}
-  local model = not beside_modeline and agent.model or nil
+  local model = not lean and agent.model or nil
   if model or agent.cli_version then
     lines[#lines + 1] = clip({
       { text = " " .. (model or ""), style = { fg = theme.accent } },
@@ -537,7 +527,7 @@ local function session_lines(session, own, room, beside_modeline)
       clip({ { text = " ⇅ " .. session.host, style = { fg = theme.accent } } }, room)
   end
   local repos = {}
-  if not beside_modeline then
+  if not lean then
     repos[1] = primary_repo(session)
   end
   for index = 2, #(session.repos or {}) do
@@ -553,12 +543,12 @@ local function session_lines(session, own, room, beside_modeline)
   local git = session.git
   if git then
     local spans = {}
-    if not beside_modeline and (git.files > 0 or git.dirty) then
+    if not lean and (git.files > 0 or git.dirty) then
       spans = joined({ { text = " " } }, diff_spans(git.insertions, git.deletions))
       local files = (git.files == 1) and "1 file" or string.format("%d files", git.files)
       spans[#spans + 1] = { text = "  " .. files, style = { fg = theme.text } }
     end
-    if not beside_modeline and (git.ahead > 0 or git.behind > 0) then
+    if not lean and (git.ahead > 0 or git.behind > 0) then
       spans[#spans + 1] = {
         text = string.format("  ↑%d ↓%d", git.ahead, git.behind),
         style = { fg = theme.info },
@@ -591,7 +581,7 @@ local function session_lines(session, own, room, beside_modeline)
   return lines
 end
 
-local function session_card(session, own, width, beside_modeline)
+local function session_card(session, own, width, lean)
   local room = card_width(width)
   local status = session.status or "idle"
   local spec = theme.status(status)
@@ -601,7 +591,7 @@ local function session_card(session, own, width, beside_modeline)
     right = nil
   end
   title = fit_columns(title, room - 2)
-  return card(title, spec.color, session_lines(session, own, room, beside_modeline), right)
+  return card(title, spec.color, session_lines(session, own, room, lean), right)
 end
 
 local function tile(label, value, detail, cols)
@@ -646,7 +636,7 @@ local function tiles_row(tiles, width)
   return { type = "box", axis = "horizontal", len = 4, children = children }
 end
 
-local function agent_tiles(m, width, beside_modeline)
+local function agent_tiles(m, width, lean)
   local tiles = {}
   if m.context_used_percent then
     local ratio = m.context_used_percent / 100
@@ -668,7 +658,7 @@ local function agent_tiles(m, width, beside_modeline)
       end,
     }
   end
-  if m.cost_usd and m.cost_usd > 0 and not beside_modeline then
+  if m.cost_usd and m.cost_usd > 0 and not lean then
     tiles[#tiles + 1] = {
       label = "cost",
       value = { text = format_cost(m.cost_usd), style = { fg = theme.accent, bold = true } },
@@ -1033,7 +1023,7 @@ end
 
 local function body(width)
   local snapshot = thurbox or {}
-  local beside_modeline = modeline_shown()
+  local lean = setting("lean", false)
   local session = selected_session()
   local metrics = snapshot.metrics or {}
   local system = metrics.system
@@ -1047,9 +1037,9 @@ local function body(width)
   end
 
   if session then
-    add(session_card(session, own, width, beside_modeline))
+    add(session_card(session, own, width, lean))
     if own and own.agent then
-      add(agent_tiles(own.agent, width, beside_modeline))
+      add(agent_tiles(own.agent, width, lean))
     end
   else
     add(
@@ -1086,7 +1076,7 @@ local function body(width)
   end
 
   -- The kernel publishes a zeroed machine table before its first sample.
-  if not beside_modeline and system and (system.memory_total or 0) > 0 then
+  if not lean and system and (system.memory_total or 0) > 0 then
     add(system_tiles(system, width))
   end
   add(automations_card(snapshot.automations or {}, width))
@@ -1105,6 +1095,11 @@ return {
     refresh_quota()
   end,
   settings = {
+    {
+      id = "lean",
+      desc = "leave out machine load, cost, model, main repository and diff numbers",
+      default = false,
+    },
     {
       id = "accounts",
       desc = "extra quota accounts: claude:work=/home/me/.claude-work; codex:side=/home/me/.codex-side",
