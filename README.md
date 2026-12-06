@@ -4,12 +4,12 @@ Session, git, agent, account quota and system readouts beside the terminal in
 [Thurbox](https://github.com/Thurbeen/thurbox). Linux, macOS and native Windows
 use the same Lua pane and platform shell worker.
 
-![The info panel beside the session tree in thurbox 3.38, Doom theme: the selection steps through three sessions and the panel follows with each session's state, agent, place, repository and diff under one header, then the quota block; F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/demo.gif)
+![The info panel beside the session tree in thurbox 3.38, Doom theme: framed cards for the selected session, its agent's context, cost and tokens, one quota line per window and the machine's CPU and memory, all within 38 columns; the selection steps through three sessions and F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.gif)
 
 The recording is thurbox and Fleet 3.38.0 with a throwaway HOME, Fleet's fake
 runtime and mock quota answers, so no agent runs and no credential is read.
-There is also an [MP4](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/demo.mp4)
-and a [capture beside the modeline](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/modeline.gif).
+There is also an [MP4](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.mp4)
+and a [capture beside the modeline](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/modeline.gif).
 Reproduce them with `demo/record.sh` (`NAME=modeline MODELINE=<modeline checkout>
 demo/record.sh` for the second).
 
