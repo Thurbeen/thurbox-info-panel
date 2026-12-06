@@ -1,9 +1,3 @@
--- Render snapshots of the quota section for one fixed reading.
---
--- Usage: lua tests/snapshot.lua <thurbox-ui-dir> [--update]
---
--- The section is compared line for line with tests/snapshots/quota-<width>.txt.
--- `--update` rewrites those files instead; review the diff before committing.
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 state = {}
 local UPDATE = arg[2] == "--update"
@@ -65,21 +59,31 @@ local function flatten(node, out)
   end
   return out
 end
---- The rows from the quota heading up to the next section's rule.
-local function quota_section(lines)
-  local out, inside = {}, false
-  for _, line in ipairs(lines) do
-    if line:find("^  QUOTA") then
-      inside = true
-    elseif inside and line == "" then
-      break
-    end
-    if inside then
-      out[#out + 1] = (line:gsub("%s+$", ""))
+local function spans_text(spans)
+  local parts = {}
+  for _, span in ipairs(spans or {}) do
+    parts[#parts + 1] = span.text or ""
+  end
+  return table.concat(parts)
+end
+local function find_card(node, title)
+  if node.frame and spans_text(node.frame.title):find(title, 1, true) then
+    return node
+  end
+  for _, child in ipairs(node.children or {}) do
+    local found = find_card(child, title)
+    if found then
+      return found
     end
   end
-  while out[#out] == "" do
-    out[#out] = nil
+end
+local function quota_card(tree)
+  local card = assert(find_card(tree, "QUOTA"), "no QUOTA card")
+  local out = {
+    spans_text(card.frame.title) .. "|" .. spans_text((card.frame.overlay or {}).top_right),
+  }
+  for _, line in ipairs(flatten(card, {})) do
+    out[#out + 1] = (line:gsub("%s+$", ""))
   end
   return table.concat(out, "\n") .. "\n"
 end
@@ -100,7 +104,7 @@ for _, width in ipairs({ 50, 30 }) do
   run = function() end
   command = function() end
   local pane = dofile("info_panel.lua")
-  local got = quota_section(flatten(pane.render({ width = width, height = 80 }), {}))
+  local got = quota_card(pane.render({ width = width, height = 80 }))
   local path = "tests/snapshots/quota-" .. width .. ".txt"
   if UPDATE then
     local f = assert(io.open(path, "w"))

@@ -45,6 +45,16 @@ local function read(path)
   return s
 end
 local function screen(node, lines, width)
+  if node.frame and type(node.frame.title) == "table" then
+    local parts = {}
+    for _, span in ipairs(node.frame.title) do
+      parts[#parts + 1] = span.text or ""
+    end
+    for _, span in ipairs((node.frame.overlay or {}).top_right or {}) do
+      parts[#parts + 1] = span.text or ""
+    end
+    lines[#lines + 1] = table.concat(parts)
+  end
   if node.type == "text" then
     for _, line in ipairs(node.text or {}) do
       local spans = {}
@@ -79,9 +89,9 @@ local cases = {
       "antigravity",
       "60%",
       "25%",
-      "week",
-      "↻ 5d",
-      "━",
+      "wk",
+      "5d",
+      "▰",
     },
   },
   {
@@ -153,14 +163,14 @@ local cases = {
     asks = 0,
   },
   { name = "pending", want = { "loading" } },
-  { name = "cjk", cjk = true, want = { "agent", "loading" } },
+  { name = "cjk", cjk = true, want = { "codex", "loading" } },
   { name = "untrusted", untrusted = true, want = { "trust" } },
 }
 local function highlighted(node)
   for _, line in ipairs(type(node.text) == "table" and node.text or {}) do
     for _, span in ipairs(line) do
       if
-        (span.text or ""):find("week", 1, true)
+        (span.text or ""):find("wk", 1, true)
         and span.style
         and span.style.bold
         and span.style.fg == "accent"
@@ -195,17 +205,16 @@ for width = 19, 36 do
     local column
     for line in s:gmatch("[^\n]+") do
       assert(not line:find("^%s*…"), "label cut to nothing: " .. line)
-      local at = line:find("%d%%")
+      local at = not line:find("QUOTA", 1, true) and not line:find("^ low ") and line:find("%d%%")
       if at then
         at = utf8.len(line:sub(1, at + 1))
-        assert(not column or at == column, "numbers must align: " .. line)
+        assert(not column or at == column, "numbers must align: " .. line .. "\n" .. s)
         column = at
       end
     end
-    contains(s, "week")
-    -- A countdown is never cut to keep more of a label.
+    contains(s, "wk")
     if width >= 20 then
-      contains(s, "↻ 5d 21h")
+      contains(s, " 5d")
     end
   end)
   if not ok then
@@ -239,8 +248,8 @@ for _, width in ipairs({ 30, 44, 50, 80 }) do
     local s = screen(dofile("info_panel.lua").render({ width = width, height = 80 }), {}, width)
     contains(s, "↻ resets")
     for line in s:gmatch("[^\n]+") do
-      if width == 44 and line:find("^%s+week") then
-        assert(line:find("↻ 1d", 1, true), "stale labels forced two lines: " .. line)
+      if width == 44 and line:find("^%s+wk") then
+        assert(line:find("%% 1d"), "stale labels forced two lines: " .. line)
       end
     end
   end)
@@ -341,23 +350,17 @@ for _, case in ipairs(cases) do
       if case.name == "several" then
         if width >= 36 then
           contains(s, "session")
-          contains(s, "Opus week")
+          contains(s, "Opus wk")
           contains(s, "80%")
           contains(s, "90%")
-          contains(s, "↻ 5d 21h")
+          contains(s, " 5d")
         end
-        -- Every window of every subscription at every width: Claude's 5h and
-        -- week windows each with a number and a reset, model windows too.
         local five_hour, gauges = 0, 0
         for line in s:gmatch("[^\n]+") do
-          if line:find("^%s+session") and line:find("↻ 3h", 1, true) then
+          if line:find("session") and line:find("%% 3h") then
             five_hour = five_hour + 1
           end
-          if
-            (line:find("━", 1, true) or line:find("─", 1, true))
-            and line:find("^%s")
-            and line:find("%d%%")
-          then
+          if line:find("[▰▱]") and line:find("%d%%") then
             gauges = gauges + 1
           end
         end
@@ -365,11 +368,13 @@ for _, case in ipairs(cases) do
         -- One gauge per measured window, plus System's CPU and RAM when shown.
         assert(gauges == 8, "a gauge for each of the 8 windows, got " .. gauges)
         contains(s, "Opus")
-        contains(s, "↻ 5d 21h")
+        contains(s, " 5d")
         -- Every number ends in one column, gauge rows and window rows alike.
         local column
         for line in s:gmatch("[^\n]+") do
-          local at = line:find("%d%%")
+          local at = not line:find("QUOTA", 1, true)
+            and not line:find("^ low ")
+            and line:find("%d%%")
           if at then
             at = utf8.len(line:sub(1, at + 1))
             assert(not column or at == column, "numbers must align across subscriptions")

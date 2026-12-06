@@ -285,6 +285,16 @@ local function assert_no_secret(s, answer)
 end
 
 local function flatten(node, lines)
+  if node.frame and type(node.frame.title) == "table" then
+    local parts = {}
+    for _, span in ipairs(node.frame.title) do
+      parts[#parts + 1] = span.text or ""
+    end
+    for _, span in ipairs((node.frame.overlay or {}).top_right or {}) do
+      parts[#parts + 1] = span.text or ""
+    end
+    lines[#lines + 1] = table.concat(parts)
+  end
   if node.type == "text" and type(node.text) == "table" then
     for _, line in ipairs(node.text) do
       local parts = {}
@@ -442,7 +452,7 @@ assert(read(all.log .. "/agy-https.config"):find(SECRETS.csrf, 1, true), "agy cs
 assert(read(all.log .. "/argv"):find("127.0.0.1:41000/", 1, true), "agy port from lsof")
 thurbox.runs.quota = answer
 local screen = render(pane)
-for _, want in ipairs({ "claude", "codex", "copilot", "antigravity", "Opus week", "33%" }) do
+for _, want in ipairs({ "claude", "codex", "copilot", "antigravity", "Opus wk", "33%" }) do
   assert(screen:find(want, 1, true), "screen lacks " .. want .. ":\n" .. screen)
 end
 print("Claude, Codex, Copilot and Antigravity read from fixtures, no token exposed")
@@ -1087,7 +1097,7 @@ assert(ssh_args:find("\nme@devbox\n", 1, true), "ssh destination: " .. ssh_args)
 screen = render(pane)
 assert(screen:find("devbox", 1, true), "remote host not labelled:\n" .. screen)
 assert(not screen:find("evil", 1, true), "an unsafe destination became a host:\n" .. screen)
-local _, codex = screen:gsub("codex", "")
+local _, codex = screen:gsub("codex%s+session", "")
 assert(codex == 2, "expected local and remote quotas:\n" .. screen)
 assert(screen:find("extra usage", 1, true), "the remote HOME's accounts are read:\n" .. screen)
 assert(not io.open(scratch .. "/pwned"), "unsafe host name reached the shell")

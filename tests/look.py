@@ -63,20 +63,22 @@ with tempfile.TemporaryDirectory(prefix='info-look-', dir=cache) as scratch:
     shutil.copytree(source/'data', root/'data')
     ui = root/'ui'
     shutil.copytree(source/'ui', ui)
+    layout = ui/'layout.lua'
+    layout.write_text(layout.read_text().replace('slot = "info", len = 44', 'slot = "info", len = 38'))
 
-    screen, actions = screen_once(root, ui, lambda s: 'SYSTEM' in s and 'QUOTA' in s, 'alone')
-    assert re.search(r'SYSTEM ─+', screen), 'section header carries a rule\n' + screen
-    assert re.search(r'QUOTA LEFT', screen), 'quota header\n' + screen
-    assert re.search(r'│  cpu +\S', screen), 'lowercase cpu label\n' + screen
-    assert re.search(r'│  mem +\S.*GB', screen), 'lowercase mem label with detail\n' + screen
+    screen, actions = screen_once(root, ui, lambda s: '╭ QUOTA' in s and '╭ cpu' in s, 'alone')
+    assert re.search(r'╭ QUOTA ─', screen), 'quota is a framed card\n' + screen
+    assert re.search(r'╭ cpu ─+╮╭ mem ─', screen), 'machine load as two tiles side by side\n' + screen
+    assert re.search(r'│ no session selected', screen), 'empty state inside the panel\n' + screen
     assert re.search(r'╰.*F2 hide', screen), 'key hint on the bottom border\n' + screen
+    assert '▼' not in screen.split('╰ F2 hide')[1].split('╯')[0], 'panel needed scrolling\n' + screen
     for action in ('info.toggle', 'info.quota.refresh', 'info.scroll.down', 'info.scroll.up'):
         assert action in actions, action + ' missing from the palette actions'
     assert 'show or hide the info panel' in actions, actions
 
     (ui/'mods'/'88_modeline.lua').write_text(MODELINE_STUB)
-    screen, _ = screen_once(root, ui, lambda s: 'MODELINE-STUB' in s and 'QUOTA' in s, 'beside-modeline')
+    screen, _ = screen_once(root, ui, lambda s: 'MODELINE-STUB' in s and '╭ QUOTA' in s, 'beside-modeline')
     assert 'MODELINE-STUB' in screen, screen
-    assert 'QUOTA LEFT' in screen, 'quota stays beside a modeline\n' + screen
-    assert 'SYSTEM' not in screen, 'the modeline shows machine load\n' + screen
-print('Look e2e passed: headers, labels, hint, palette actions, modeline hand-off')
+    assert '╭ QUOTA' in screen, 'quota stays beside a modeline\n' + screen
+    assert '╭ cpu' not in screen, 'the modeline shows machine load\n' + screen
+print('Look e2e passed: cards, tiles, hint, palette actions, modeline hand-off')

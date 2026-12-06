@@ -24,10 +24,10 @@ try:
     screen = ''
     for _ in range(50):
         screen = tmux('capture-pane','-p','-t','smoke')
-        if 'QUOTA LEFT' in screen: break
+        if '╭ QUOTA' in screen: break
         time.sleep(.1)
     assert 'no session selected' in screen, screen
-    assert 'QUOTA LEFT' in screen, screen
+    assert '╭ QUOTA' in screen, screen
     assert '0% left' not in screen
     def cli(*args):
         return subprocess.run(['thurbox-cli',*args], env=env, check=True, text=True, capture_output=True).stdout
