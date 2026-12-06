@@ -136,10 +136,11 @@ case $url in
   *) key=unknown ;;
 esac
 printf "%s\n" "$*" >> "$STUB_LOG/argv"
-cat > "$STUB_LOG/$key.config"
+cat > "$STUB_LOG/$key.config.$$"
+cat "$STUB_LOG/$key.config.$$" > "$STUB_LOG/$key.config"
 printf "%s\n" "$key" >> "$STUB_LOG/calls"
 [ -f "$STUB_FIXTURES/$key.delay" ] && sleep "$(cat "$STUB_FIXTURES/$key.delay")"
-if [ -f "$STUB_FIXTURES/$key.deny" ] && grep -q -F -f "$STUB_FIXTURES/$key.deny" "$STUB_LOG/$key.config"; then
+if [ -f "$STUB_FIXTURES/$key.deny" ] && grep -q -F -f "$STUB_FIXTURES/$key.deny" "$STUB_LOG/$key.config.$$"; then
   printf "{}\n401"
   exit 0
 fi
@@ -1107,5 +1108,98 @@ thurbox.runs[key] = kernel_run(asked[key].program, second, via_ssh(second, "offl
 screen = render(pane)
 assert(screen:find("offline", 1, true), "unreachable host not offline:\n" .. screen)
 print("An unreachable host reads offline")
+
+local WORK_TOKEN = "fixture-claude-work-SECRET"
+local GONE_TOKEN = "fixture-claude-gone-SECRET"
+local SIDE_TOKEN = "fixture-codex-side-SECRET"
+SECRETS.claude_work, SECRETS.claude_gone, SECRETS.codex_side = WORK_TOKEN, GONE_TOKEN, SIDE_TOKEN
+local function claude_file(token)
+  return '{"claudeAiOauth":{"accessToken":"' .. token .. '"}}'
+end
+local accounts = scenario("accounts", {
+  files = {
+    [".claude/.credentials.json"] = CLAUDE_FILE,
+    [".claude-work/.credentials.json"] = claude_file(WORK_TOKEN),
+    [".claude-gone/.credentials.json"] = claude_file(GONE_TOKEN),
+    [".codex/auth.json"] = CODEX_FILE,
+    [".codex-side/auth.json"] = (CODEX_FILE:gsub(SECRETS.codex, SIDE_TOKEN)),
+  },
+  serve = { claude = "claude.json", ["codex-wham"] = "codex.json" },
+  stub_files = { ["claude.deny"] = GONE_TOKEN },
+})
+local home = accounts.home
+local function with_accounts(value)
+  local world = snapshot()
+  world.registry = {
+    settings = {
+      { plugin = "info", id = "accounts", type = "string", value = value, default = "" },
+    },
+  }
+  return pane_with(world)
+end
+local declared
+for _, setting in ipairs(dofile("info_panel.lua").settings or {}) do
+  if setting.id == "accounts" then
+    declared = setting
+  end
+end
+assert(
+  declared and declared.default == "" and declared.desc,
+  "the pane declares an accounts setting"
+)
+local _, plain = pane_with(snapshot())
+local plain_program = plain.quota.program
+local _, blank_setting = with_accounts("")
+assert(
+  blank_setting.quota.program == plain_program,
+  "an empty info.accounts must leave the program unchanged"
+)
+local setting = table.concat({
+  "claude:default=" .. home .. "/.claude",
+  "claude:work=" .. home .. "/.claude-work",
+  " claude:gone=" .. home .. "/.claude-gone ",
+  "claude:empty=" .. home .. "/.claude-empty",
+  "claude:x$y=" .. home .. "/.claude-work",
+  "claude:relative=.claude-work",
+  "claude:quoted=" .. home .. '/.claude"x',
+  "codex:side=" .. home .. "/.codex-side",
+  "copilot:other=" .. home,
+  "nonsense",
+}, ";")
+pane, asked = with_accounts(setting)
+local program = asked.quota.program
+assert(program ~= plain_program, "info.accounts did not reach the probe")
+assert(not program:find("x$y", 1, true), "an unsafe account name reached the program")
+assert(not program:find('claude"x', 1, true), "an unsafe home reached the program")
+assert(not program:find("quota-axi", 1, true), "account lanes must not use quota-axi")
+local lanes_answer = kernel_run(program, accounts)
+assert_no_secret(accounts, lanes_answer)
+local lanes_reading = quota.parse(lanes_answer, os.time(), 30)
+assert(lanes_reading.status == "ready", tostring(lanes_reading.reason))
+local lanes = {}
+for _, row in ipairs(lanes_reading.rows) do
+  lanes[#lanes + 1] = row.provider .. "/" .. row.account .. "=" .. tostring(row.status)
+end
+local got = table.concat(lanes, " ")
+assert(
+  got:find(
+    "claude/default=fresh claude/work=fresh claude/gone=auth needed claude/empty=logged out codex/default=fresh codex/side=fresh",
+    1,
+    true
+  ),
+  "account lanes, default first, grouped by provider: " .. got
+)
+assert(not got:find("relative", 1, true), "a relative home became a lane: " .. got)
+assert(
+  not got:find("copilot/other", 1, true),
+  "a provider with no home variable got a lane: " .. got
+)
+assert(read(accounts.log .. "/claude.config") ~= "", "the claude endpoint was not asked")
+thurbox.runs.quota = lanes_answer
+screen = render(pane)
+for _, want in ipairs({ "claude · work", "claude · gone", "codex · side", "logged out" }) do
+  assert(screen:find(want, 1, true), "screen lacks " .. want .. ":\n" .. screen)
+end
+print("info.accounts: one lane per extra credential home, default first, read by the panel's probe")
 
 os.execute("rm -rf '" .. scratch .. "'")

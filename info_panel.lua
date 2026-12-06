@@ -259,6 +259,45 @@ local function local_session()
   return nil
 end
 
+local ACCOUNT_HOMES = { claude = true, codex = true }
+local ACCOUNT_NAME_COLS = 32
+
+local function accounts_setting()
+  for _, setting in ipairs((thurbox and thurbox.registry or {}).settings or {}) do
+    if setting.plugin == NAME and setting.id == "accounts" and type(setting.value) == "string" then
+      return setting.value
+    end
+  end
+  return ""
+end
+
+local function extra_accounts(value)
+  local words, seen = {}, {}
+  for entry in value:gmatch("[^;]+") do
+    local provider, name, home = entry:match("^%s*(%w+):([%w._%-]+)=(%S+)%s*$")
+    if
+      provider
+      and ACCOUNT_HOMES[provider]
+      and name ~= "default"
+      and #name <= ACCOUNT_NAME_COLS
+      and home:match("^/[%w/._+@%-]+$")
+      and not seen[provider .. ":" .. name]
+    then
+      seen[provider .. ":" .. name] = true
+      words[#words + 1] = provider .. "|" .. name .. "|" .. home
+    end
+  end
+  return words
+end
+
+local function local_probe()
+  local words = extra_accounts(accounts_setting())
+  if #words == 0 then
+    return host_quota.PROBE
+  end
+  return 'info_accounts="' .. table.concat(words, " ") .. '"\n' .. host_quota.PROBE
+end
+
 local function refresh_quota()
   if not run then
     return
@@ -267,7 +306,7 @@ local function refresh_quota()
     local configured = host_quota.targets(thurbox)
     host_model:reconcile(configured, run_forget, thurbox.runs or {})
     if not on_windows() then
-      run("quota", host_quota.PROBE, { machine = "local", ttl = 60, timeout = QUOTA_TIMEOUT })
+      run("quota", local_probe(), { machine = "local", ttl = 60, timeout = QUOTA_TIMEOUT })
     end
     for _, host in ipairs(configured) do
       local program, machine = host_run(host)
@@ -282,7 +321,7 @@ local function refresh_quota()
   else
     local session = local_session()
     if session and not on_windows() then
-      run("quota", host_quota.PROBE, { session = session.id, ttl = 60, timeout = QUOTA_TIMEOUT })
+      run("quota", local_probe(), { session = session.id, ttl = 60, timeout = QUOTA_TIMEOUT })
     end
   end
 end
@@ -1065,6 +1104,13 @@ return {
   on_event = function()
     refresh_quota()
   end,
+  settings = {
+    {
+      id = "accounts",
+      desc = "extra quota accounts: claude:work=/home/me/.claude-work; codex:side=/home/me/.codex-side",
+      default = "",
+    },
+  },
   commands = {
     { action = NAME .. ".toggle", desc = "show or hide the info panel" },
     { action = NAME .. ".quota.refresh", desc = "refresh account quotas on all hosts" },

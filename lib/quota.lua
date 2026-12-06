@@ -956,6 +956,8 @@ local function frame_status(status)
     return "timed out"
   elseif status == "deferred" then
     return "read deferred"
+  elseif status == "nologin" then
+    return "logged out"
   elseif status:match("^exit %d+$") then
     return status
   end
@@ -1018,14 +1020,17 @@ function quota.frames(stdout)
     current, body = nil, {}
   end
   for line in (stdout .. "\n"):gmatch("([^\n]*)\n") do
-    local name, status = line:match("^@@(%w+) (.*)$")
+    local name, account, status = line:match("^@@(%w+)@([%w._%-]+) (.*)$")
+    if not name then
+      name, status = line:match("^@@(%w+) (.*)$")
+    end
     if name == "at" then
       close()
       at = tonumber(status)
     elseif name then
       close()
       if quota.PROVIDERS[name] then
-        current = { provider = name, status = status }
+        current = { provider = name, account = account or "default", status = status }
       end
     elseif current and #body == 0 and line:sub(1, 1) == ":" then
       body[1] = line:sub(2)
@@ -1033,6 +1038,29 @@ function quota.frames(stdout)
   end
   close()
   return at, frames
+end
+
+local function beside_their_provider(rows)
+  local order, groups = {}, {}
+  for _, row in ipairs(rows) do
+    if not groups[row.provider] then
+      groups[row.provider] = {}
+      order[#order + 1] = row.provider
+    end
+    local group = groups[row.provider]
+    if row.account == "default" then
+      table.insert(group, 1, row)
+    else
+      group[#group + 1] = row
+    end
+  end
+  local out = {}
+  for _, provider in ipairs(order) do
+    for _, row in ipairs(groups[provider]) do
+      out[#out + 1] = row
+    end
+  end
+  return out
 end
 
 --- `timeout` is the one the run was asked with, so a timeout can say how long.
@@ -1066,6 +1094,7 @@ function quota.parse(answer, now, timeout)
   local rows = {}
   for _, frame in ipairs(frames) do
     local row = quota.row(frame.provider, frame.status, frame.body, at)
+    row.account = frame.account
     if aged and row.status == "fresh" then
       row.status, row.bindings, row.note = "stale", {}, nil
       for _, w in ipairs(row.windows) do
@@ -1074,6 +1103,6 @@ function quota.parse(answer, now, timeout)
     end
     rows[#rows + 1] = row
   end
-  return { status = "ready", rows = rows, generated_at = at }
+  return { status = "ready", rows = beside_their_provider(rows), generated_at = at }
 end
 return quota
