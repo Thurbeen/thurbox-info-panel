@@ -1,27 +1,25 @@
 # thurbox-info-panel
 
 Session, git, agent, account quota and system readouts beside the terminal in
-[Thurbox](https://github.com/Thurbeen/thurbox). Linux, macOS and native Windows
-use the same Lua pane and platform shell worker.
+[Thurbox](https://github.com/Thurbeen/thurbox), drawn as framed cards that fit a
+38-column column. Linux, macOS and native Windows use the same Lua pane and
+platform shell worker.
 
 ![The info panel beside the session tree in thurbox 3.38, Doom theme: framed cards for the selected session, its agent's context, cost and tokens, one quota line per window and the machine's CPU and memory, all within 38 columns; the selection steps through three sessions and F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.gif)
 
 The recording is thurbox and Fleet 3.38.0 with a throwaway HOME, Fleet's fake
-runtime and mock quota answers, so no agent runs and no credential is read.
-There is also an [MP4](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.mp4)
-and a [capture beside the modeline](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/modeline.gif).
-Reproduce them with `demo/record.sh` (`NAME=modeline MODELINE=<modeline checkout>
-demo/record.sh` for the second).
+runtime and mock quota and agent numbers, so no agent runs and no credential is
+read. The release also has an [MP4](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.mp4), a [still](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/screenshot.png) and a
+[capture beside the modeline](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/modeline.gif). `demo/record.sh` makes them
+(`NAME=modeline MODELINE=<modeline checkout> demo/record.sh` for the last).
 
 ## What it shows
 
-The panel is a stack of framed cards, in the visual language of the other
-thurbox look mods
-([status-cards](https://github.com/Thurbeen/thurbox-status-cards),
+The panel is a stack of cards in the visual language of the other thurbox look
+mods ([status-cards](https://github.com/Thurbeen/thurbox-status-cards),
 [modeline](https://github.com/Thurbeen/thurbox-modeline),
-[mission-control](https://github.com/Thurbeen/thurbox-mission-control)). At
-the default 38 columns everything fits in 28 rows without scrolling (recorded
-by `demo/record.sh` with mock agent numbers):
+[mission-control](https://github.com/Thurbeen/thurbox-mission-control)). At 38
+columns all of it fits in 28 rows:
 
 ```text
 ╭ ◐ rate-limit ─────────── working ╮
@@ -54,46 +52,59 @@ by `demo/record.sh` with mock agent numbers):
 ╰────────────────╯╰────────────────╯
 ```
 
-- The session card's title is the session tree's state glyph and name in the
-  state's colour, with the state on the right. Inside: agent and place, model
-  and version, parent, host, repositories, base branch, diff, the session's own
-  CPU and memory, then what the session is doing or waiting on.
-- The agent's context, cost and tokens are three tiles under it; the machine's
-  CPU and memory are two tiles at the bottom.
-- Each quota window is one line: provider, window, gauge, what is left and the
-  time to reset. The card's border names the lowest window at 40% or less.
-  Each remote host has its own card titled `⇅ <host>`, with its state on the
-  border.
-- Gauges turn to the warning colour at 70% and to the danger colour at 90%,
-  like the modeline's; quota gauges colour what is left instead.
-- The border carries the panel's key (`F2 hide`) at the bottom left, and how
-  many rows are above (`▲ 3`) and below (`▼ 4`) when the column is too short.
-- Wider columns show longer labels and whole reset times (`1d 5h`). Below
-  about 34 columns each provider sits on its own line above its windows.
+From top to bottom:
+
+- **Session card.** The title is the selected session's state glyph and name in
+  the state's colour, as the session tree draws them, with the state on the
+  right. Inside: agent and place, model and agent version, parent session,
+  host, repositories with the branch, base branch, diff (`+`/`−` lines, files,
+  untracked, ahead and behind), the session's own CPU and memory, and what the
+  session is doing or waiting on.
+- **Agent tiles**, when the agent reports statusline metrics: `ctx` (context
+  used, a gauge and the window size), `cost` (cost and time) and `tokens` (in
+  and out, and the lines the agent changed).
+- **QUOTA card.** One line per window: provider, window, gauge, percentage left
+  and time to reset. The border names the lowest window at 40% or less, as in
+  `low codex 25%`. See [Account quotas](#account-quotas).
+- **Host cards.** Each remote machine gets its own quota card, titled
+  `⇅ <host>`, with its state on the border. See
+  [Remote host quotas](#remote-host-quotas).
+- **cpu and mem tiles** for the whole machine.
+- **AUTOMATIONS card** with up to five enabled automations, their last outcome
+  and schedule, when there are any.
+
+Context, CPU and memory gauges turn to the warning colour at 70% and to the
+danger colour at 90%, like the modeline's. Quota gauges colour what is left:
+good above 40%, warning down to 15%, danger below. Absent metrics are left out.
+
+Wider columns show longer labels and whole reset times (`1d 5h`). Below about 34
+columns each provider sits on its own line above its windows. Every width is
+measured with Thurbox's `text` API, wrapping and truncation included.
 
 ### Beside the modeline
 
 With the [modeline](https://github.com/Thurbeen/thurbox-modeline) installed,
-the panel stops repeating what the modeline row already shows:
+the panel leaves out what the modeline row already shows:
 
-| Moved to the modeline | Stays in the panel |
+| Steps aside | Stays in the panel |
 | --- | --- |
 | the primary repository and branch | further repositories and the base branch |
-| `+`/`−` lines, files changed, ahead and behind | untracked files and a dirty tree with no diff |
-| the agent's model and cost (the cost tile shows time instead) | the agent's version, time, tokens and context with its size |
-| the machine CPU and memory tiles | the session's own CPU and memory |
+| `+`/`−` lines, files, ahead and behind | untracked files |
+| the model | the agent version |
+| the cost tile (a `time` tile takes its place) | the ctx and tokens tiles |
+| the cpu and mem tiles | the session's own CPU and memory |
 
-The place's full name (`this machine (mux)`), activity, signal and every quota
-block stay too: the modeline shows none of them. Remove the modeline and the
-panel shows everything again.
+The place, the activity and signal, and every quota card stay: the modeline
+shows none of them. A modeline that failed to load hides nothing. Remove the
+modeline and the panel shows everything again.
 
 On a narrow terminal the modeline drops whole facts, machine load and cost
-first. The panel does not know what the modeline dropped, so those facts are
-then on neither. Widen the terminal, or remove the modeline, to see them.
+first. The panel does not know what it dropped, so those facts are then on
+neither. Widen the terminal, or remove the modeline, to see them.
 
 ## Install
 
-Requires Thurbox **3.38.0 or later**. Install the pane:
+Requires Thurbox **3.38.0 or later**.
 
 ```sh
 thurbox-cli mod install git+https://github.com/Thurbeen/thurbox-info-panel
@@ -108,17 +119,22 @@ if panels.shown("info") and filled(ctx, "info") then
 end
 ```
 
-Run `thurbox-cli mod check`, then press **F2** or click **info**. It follows
-`store.selected`; it is a readout and does not take keyboard focus.
+Run `thurbox-cli mod check`, then press **F2** or click **info**: the column
+starts hidden. The panel follows the selected session. It is a readout and never
+takes keyboard focus.
 
-Remove it with `thurbox-cli mod remove info_panel` and delete the layout entry.
+**Grant run once** so it can read quotas: `Ctrl+,` → `]` (Interface) → select
+the info-panel file → `t`. Until then the QUOTA card says **trust run in
+Interface settings** and the panel runs nothing.
 
-## Keys and commands
+Update with `thurbox-cli mod update`. Remove with
+`thurbox-cli mod remove info_panel`, then delete the layout entry.
 
-The panel claims one global key, **F2**, the same one it always had; it adds
-none. It has no pane keys because it never takes focus. Every action is in the
-command palette: **^P**, thurbox's **Commands**, or **ctrl+space** with the
-command-palette mod, whose keys view lists F2 too:
+## Keys and palette actions
+
+The panel takes one global key, **F2**, and no pane keys. Every action is in the
+command palette: **^P** (thurbox's **Commands**), or **ctrl+space** with the
+command-palette mod, whose keys view lists F2 too.
 
 | Action | Palette entry | Key |
 | --- | --- | --- |
@@ -129,34 +145,19 @@ command-palette mod, whose keys view lists F2 too:
 
 Bind the scroll actions in `ui.json` bindings if you want keys for them.
 
-When the column is too short for everything, the whole panel scrolls: the wheel
-over it moves one row per report, and the palette's **scroll the info panel
-down a page** and **up a page** do the same without a mouse (bind them to keys
-in `ui.json` bindings if you like; the panel takes no keys of its own). A card cut by
-the top edge draws its rows without its frame. The border
-counts the rows above (`▲ 3`, top right) and below (`▼ 4`, bottom right), as
-thurbox's own lists do; the position is kept to what fits after a resize or a
-refresh. Theme roles follow the selected light or dark palette.
+When the column is too short, the whole panel scrolls: one row per wheel tick
+over it, or a page at a time from the palette. The border counts the rows above
+(`▲ 3`, top right) and below (`▼ 4`, bottom right), and shows the F2 hint at the
+bottom left. A card cut by the top edge draws its rows without its frame. The
+position is kept within what fits after a resize or a refresh.
 
-### Account quotas
+## Account quotas
 
 The panel reads each provider's quota itself, with `curl` and the credentials
-the provider's own tools already saved. Nothing else needs installing. To refresh
-once a minute, add the companion extension:
-
-```sh
-thurbox-cli extension install git+https://github.com/Thurbeen/thurbox-info-panel
-```
-
-The extension registers one cron automation, once a minute. Its Node.js script
-asks each running local interface to refresh; no resident process or quota cache
-is created. Without the extension, F2 and the command palette's **refresh
-account quotas on all hosts** still refresh the panel.
-
-**Grant run once:** `Ctrl+,` → `]` (Interface) → select the info-panel file →
-`t`. Until you grant it, the panel says **trust run in Interface settings** and
-executes nothing. After granting, press F2 twice or use the refresh command.
-A pending fetch shows **loading**.
+the provider's own tools already saved; nothing else needs installing. It asks
+when the interface loads, when a session is created, on F2 and on **refresh
+account quotas on all hosts**. Each answer is kept for 60 seconds. A pending
+answer shows **loading**.
 
 | Provider | Credential, first found wins | Endpoint |
 | --- | --- | --- |
@@ -195,28 +196,40 @@ answer from its usage numbers alone, so the key never leaves the script, and
 keeps that rebuilt answer in `${XDG_CACHE_HOME:-~/.cache}/thurbox-info-panel/muse`
 for 300 seconds. A refresh inside that time replays it without a request.
 
+Pi's store is `${PI_CODING_AGENT_DIR:-~/.pi/agent}/auth.json`. A key that starts
+with `!` or holds `$` is a command or a variable for Pi to expand, so the panel
+skips it. A balance with no window (DeepSeek, a MiniMax balance key, Command
+Code's credits, an OpenRouter key with no spend cap) shows beside the provider's
+name, as in `deepseek  12.34 USD left`.
+
+Alibaba and Higgsfield have no credential the panel can see: their CLI is the
+account, so without `bl` or `higgsfield` on `PATH` the provider is left out.
+Higgsfield's credits show as a percentage only when the transaction page holds
+one subscription grant and the balance matches it minus the spending since;
+otherwise the line shows the balance, as in `higgsfield  150.5 credits`.
+
+Muse's endpoint mints a model API key with every answer. The probe rebuilds the
+answer from its usage numbers alone, so the key never leaves the script, and
+keeps that rebuilt answer in `${XDG_CACHE_HOME:-~/.cache}/thurbox-info-panel/muse`
+for 300 seconds. A refresh inside that time replays it without a request.
+
 Thurbox runs the panel's program with `sh -c`. The program is one POSIX sh
-script, `lib/probe.lua`: it finds each credential, calls the provider, and
-prints one framed answer per provider, asking every provider at once. Lua reads
-the frames. A token goes to
-curl only on its standard input (`curl -K -`), never as an argument, and never
-reaches the panel. The script never refreshes a credential: an expired one reads
+script, `lib/probe.lua`: it finds each credential, asks every provider at once
+and prints one framed answer per provider, which Lua reads. A token goes to curl
+only on its standard input (`curl -K -`), never as an argument, and never reaches
+the panel. The script never refreshes a credential: an expired one reads
 **auth needed** until the provider's own tool renews it.
 
 ```text
-Thurbox heartbeat (once/minute)
-  → refresh.mjs → local UI action
-  → trusted pane action → run(probe script) in the background
+refresh (load, new session, F2, palette)
+  → run(probe script) in the background, 60-second TTL, 30-second timeout
   → @@<provider> <status> frames → Lua mapping → pure render
 ```
 
-No polling, process launch or network access happens in `render`. Requests have a
-60-second TTL and a 30-second timeout. Frames are decoded only when their contents
-or result state change, or the snapshot crosses a minute boundary. The kernel
-caches the pure render between changes.
+Nothing is polled, launched or fetched in `render`. Frames are decoded only when
+their contents or result change, or the snapshot crosses a minute boundary.
 
-Every window a provider reports gets its own line in the QUOTA card, here at
-50 columns (`tests/snapshots/quota-50.txt`):
+The QUOTA card at 50 columns (`tests/snapshots/quota-50.txt`):
 
 ```text
 ╭ QUOTA ─────────────────────────────── 3m ago ╮
@@ -230,26 +243,19 @@ Every window a provider reports gets its own line in the QUOTA card, here at
 ╰──────────────────────────────────────────────╯
 ```
 
-Session, week and model windows stay separate, at every width and in the
-provider's order; nothing is summed. The labels of the windows with the least
-left are drawn in the bold accent. Labels are shortened (`wk`, `wkly`, `5h`,
-`prem int`, `Gem`) to keep one line per window, and gauges start, and numbers
-end, in one column across the card.
+Session, week and model windows stay separate, in the provider's order; nothing
+is summed. The labels of the windows with the least left are in the bold accent.
+Labels are shortened (`wk`, `wkly`, `5h`, `prem int`, `Gem`) to keep one line
+per window, and gauges start and numbers end in one column.
 
-Times are compact countdowns and ages: the two largest units, floored, with no
-seconds (`<1m`, `45m`, `5h`, `23h 59m`, `1d 5h`, `10d`, and from a hundred days
-only `144d`; `now` once due). A reset the provider gives only as text is shown as
-given, on a line under its window. The reading's age appears on the card's
-border only once a refresh is overdue (over 90 seconds old). At 38 columns a
-countdown shows its largest unit (`1d`); wider columns show both.
-
-Below about 34 columns the provider takes its own line above its windows, and
-the gauge is dropped where fewer than three cells would remain. Gauge colours
-use the active theme's good, warning and danger roles: remaining above 40%,
-above 15% through 40%, and 15% or less.
+Times are countdowns and ages in the two largest units, floored (`<1m`, `45m`,
+`5h`, `23h 59m`, `1d 5h`, `10d`, from a hundred days only `144d`, `now` once
+due). At 38 columns a countdown shows its largest unit (`1d`). A reset given
+only as text is shown under its window. The reading's age appears on the border
+once it is over 90 seconds old.
 
 A provider with no credential on the machine is left out, as is Antigravity when
-its language server is not running. Otherwise its name line says what went wrong:
+its language server is not running. Otherwise its line says what went wrong:
 
 | State | Meaning |
 | --- | --- |
@@ -266,44 +272,39 @@ its language server is not running. Otherwise its name line says what went wrong
 
 A failed run says why after **unavailable**: it did not finish, timed out, had
 its output truncated, or exited non-zero (with the first line of its error,
-cleaned of terminal escapes and cut to 120 characters). Account emails are never
-read or shown. On Windows the panel shows **not read on Windows yet**.
+cleaned of terminal escapes and cut to 120 characters). With no provider set up,
+the card says **no configured providers**. Account emails are never read or
+shown. On Windows the panel shows **not read on Windows yet**.
 
 ### Remote host quotas
 
-Every other machine your sessions can run on gets its own block below the local
-one, titled **⇅ <host>**; scroll the panel to reach the later ones.
-The machines come from two places, one block per machine:
+Every other machine your sessions can run on gets its own card under QUOTA,
+titled **⇅ <host>**:
 
 - each `mux/<name>` Fleet place (`mux/devbox` is reached as `ssh devbox`),
   except `local` and a place that makes a new machine per session;
 - each Fleet in Thurbox's `[fleets]` settings reached over ssh
-  (`transport = { ssh = "me@devbox" }`), whose destination wins over
-  a place for the same machine.
+  (`transport = { ssh = "me@devbox" }`), whose destination wins over a place
+  for the same machine.
 
-Thurbox runs a mod's program on this machine only, so the panel reaches a
-remote machine with a local `ssh -o BatchMode=yes -o ConnectTimeout=10 <host>`,
-which reads your `~/.ssh/config` and never prompts. It sends the same probe
-script as above to `sh -s` there, so each machine's own credentials are read
-there, and the remote machine needs only `sh` and `curl`. A host
-name holding anything but letters, digits, `.`, `_`, `-` and one `@` is never
-put in a command; its block says **host name cannot be reached by ssh**.
+Thurbox runs a mod's program on this machine only, so the panel reaches a remote
+machine with a local `ssh -o BatchMode=yes -o ConnectTimeout=10 <host>`, which
+reads your `~/.ssh/config` and never prompts. It sends the same probe script to
+`sh -s` there, so each machine's own credentials are read there; the remote
+machine needs only `sh` and `curl`. A host name holding anything but letters,
+digits, `.`, `_`, `-` and one `@` is never put in a command; its card says
+**host name cannot be reached by ssh**.
 
 ```text
-refresh action → run_forget(retired host keys)
-  → run("quota",            machine = "local")  probe script
+refresh → run_forget(retired host keys)
+  → run("quota",             machine = "local")  probe script
   → run("quota.host:<name>", machine = "local")  ssh <host> sh -s, one per host
   → cached answers (60-second TTL each) → pure render
 ```
 
-Each refresh asks this machine and every host at once, each with its own
-30-second timeout. Remote quota needs ssh, so on Windows each host block says so
-instead, and a Windows host under Thurbox before Fleet says **not read on Windows
-yet**.
-
-Readings are never pooled: each
-host's block shows only that host's report. Its title line ends in the host's
-state, so a long list reads at a glance:
+Every host is asked at once, each with its own 30-second timeout. Readings are
+never pooled: a host's card shows only that host's report, and its border shows
+the host's state (on a narrow column, the first line inside):
 
 | State | Meaning |
 | --- | --- |
@@ -314,49 +315,29 @@ state, so a long list reads at a glance:
 | **stale · 3h old** | the host's report is older than five minutes |
 | **error** | the probe failed or printed something unreadable |
 
-A host that is not ok takes one line under its title, saying why, and holds up
-none of the others. A host that answered once keeps its last gauges when it
-drops off, as **offline · 12m old**. When a host leaves Fleet or `[fleets]`, the
-next refresh forgets its answer and any queued request.
-A command already running on a host is not cancelled; Thurbox's own timeout and
-concurrency limits bound it.
+A host that is not ok gets one line saying why and holds up none of the others.
+A host that answered once keeps its last gauges when it drops off, as
+**offline · 12m old**. When a host leaves Fleet or `[fleets]`, the next refresh
+forgets its answer and any queued request; a command already running is bounded
+by Thurbox's own timeout. Remote quota needs ssh, so on Windows each host card
+says so instead.
 
-On Thurbox before Fleet, which publishes no Fleets, each host in its `hosts.toml`
-is read through Thurbox's own SSH/WSL transport (`machine = "host:<name>"`)
-instead, with the same probe script.
+## Sources
 
-Remote hosts need **Thurbox 2.66.0 or later**, which adds
-`machine = "local"`, `machine = "host:<name>"` and `run_forget`
-([#1547](https://github.com/Thurbeen/thurbox/pull/1547)). Older Thurbox keeps the previous behaviour: local accounts are read
-in the selected session when it is local, otherwise in the first local one,
-**needs a local session** is shown when there is none, and each host block says
-**host quota API unavailable**.
-
-Remove the scheduler with `thurbox-cli extension uninstall info-panel-refresh`;
-remove the pane with `thurbox-cli mod remove info_panel` and remove the layout
-entry. Mod updates use `thurbox-cli mod update`.
-
-## Other readouts
-
-| Section | Source |
+| Readout | Source |
 | --- | --- |
-| Session header, agent, parent, host, place, activity and signal | selected session snapshot |
-| `repo`, `base`, `diff` and `sync` | session directories and git snapshot |
-| The session's own `cpu` and `mem` | `metrics.sessions[id]` |
-| Agent `ctx`, `cost`, `time`, `tokens` and lines tiles | optional agent statusline metrics |
-| Machine `cpu` and `mem` tiles | `metrics.system` |
-| Enabled automations and schedules | `thurbox.automations` |
+| Session card: name, state, agent, parent, host, place, activity, signal | the selected session |
+| Repositories, base branch and diff | the session's directories and git snapshot |
+| The session's own CPU and memory | `metrics.sessions[id]` |
+| ctx, cost, time and tokens tiles | the agent's statusline metrics |
+| cpu and mem tiles | `metrics.system` |
+| AUTOMATIONS card | `thurbox.automations` |
 
-The place names the place the session runs on in the wording of Thurbox's
-place picker: **this machine (herdr)** for a runtime's local place, **a mux
-place** for another one. It reads `session.place`, published since Thurbox
-**3.26.0**; on an older Thurbox it is omitted. Until the session's Fleet
-has listed its places, the card shows the place's own name, such as `herdr/local`.
-
-Absent metrics are omitted. Process CPU can exceed one core, so it is a plain
-percentage rather than a capped gauge. The old agent/host-specific usage section
-is replaced by the account quota card. All widths are measured with Thurbox's
-injected `text` API, including wrapping and truncation.
+The place is named as Thurbox's place picker names it: **this machine (herdr)**
+for a runtime's local place, **a mux place** for another one. Until the
+session's Fleet has listed its places, the card shows the place's own name, such
+as `herdr/local`. Process CPU can exceed one core, so it is a plain percentage
+rather than a gauge.
 
 ## Development
 
@@ -365,87 +346,61 @@ bash scripts/check.sh
 ```
 
 The gate bootstraps an isolated release interface under `.cache/`, runs StyLua,
-Selene and rumdl, renders fixtures at wide/compact widths, sweeps the preview
-scenarios and drives a real TUI with tmux. It needs Python 3, Node.js, Lua 5.4 or later,
-Thurbox and those tools on PATH. Tests never grant a capability or change the
-live interface. JSON fixtures cover several providers, two accounts, individual
-session/weekly/model windows,
-unavailable, untrusted and stale readings; render tests cover 28, 44 and 80 columns and forbid worker
-requests from drawing. `tests/snapshots/` pins the QUOTA card at 50 and 30 columns
-(`lua tests/snapshot.lua .cache/check/ui --update` rewrites them), and
-`tests/format.lua` pins the duration format at its boundaries.
-`tests/look.lua` checks the cards and tiles, one line per quota window, that
-everything fits a 38x61 column, the border hint and what steps aside for the
-modeline; `tests/look.py` checks the same in a real TUI, with the palette's
-action list.
-Native Windows CI installs and checks the same mod.
-A separate CI job installs, inspects and uninstalls the companion extension on
-Thurbox 2.51.7, its own floor (`python3 tests/extension-smoke.py`); Thurbox 3
-has no extensions.
+Selene and rumdl, renders fixtures from 19 to 80 columns, sweeps the preview
+scenarios and drives a real TUI with tmux. It needs Python 3, Node.js, Lua 5.4
+or later, Thurbox and those tools on `PATH`. Tests never grant a capability or
+change the live interface.
 
-`demo/record.sh` records the demo from the working tree into `.demo/`, which
-git ignores. Media is never committed: it goes up as release assets.
+- `tests/look.lua` and `tests/look.py` check the cards and tiles, one line per
+  quota window, that everything fits a 38x61 column, the F2 hint, the palette
+  actions and what steps aside for the modeline.
+- `tests/scroll.lua` checks that the wheel and palette paging reach every line
+  at 28 to 44 columns and 3 to 14 rows, and that no frame overflows.
+- `tests/snapshots/` pins the QUOTA card at 50 and 30 columns
+  (`lua tests/snapshot.lua .cache/check/ui --update` rewrites them), and
+  `tests/format.lua` pins the duration format at its boundaries.
+- Native Windows CI installs and checks the same mod.
 
 With `INFO_PANEL_CORE_BIN` naming a directory holding a `thurbox` and
-`thurbox-cli` of 2.66.0 or later, the gate also runs
-`tests/remote-smoke.py`: a disposable HOME, profile and tmux socket, five
-`hosts.toml` hosts with `share_sessions = false` behind a fake `ssh` and a fake
-curl, and no sessions. It grants run through the TUI's own settings and
-checks that local and remote readings stay distinct, that a slow host times out
-without holding up the others, that offline, missing and unreadable hosts say so,
-and that the 60-second TTL sends one command per host. Text and ANSI frames go to
-`.cache/remote-smoke/`.
+`thurbox-cli`, the gate also runs `tests/remote-smoke.py`. It puts five hosts
+behind a fake `ssh` and a fake curl in a disposable HOME. It checks that local and remote
+readings stay distinct, that a slow host times out without holding up the
+others, that offline, missing and unreadable hosts say so, and that the 60-second
+TTL sends one command per host.
 
-`thurbox.yml` is the release sandbox contract. Host scripts use
-`dev/selene.toml`. For a plain-text preview:
+The `extension/` directory holds a once-a-minute refresh for Thurbox 2, which a
+separate CI job checks on Thurbox 2.51.7. Thurbox 3 has no extensions, so it
+does not apply to this release.
 
-```sh
-lua dev/preview.lua .cache/check/ui 28 full
-```
+`demo/record.sh` records the demo from the working tree into `.demo/`, which git
+ignores. Media is never committed: it goes up as release assets.
+`lua dev/preview.lua .cache/check/ui 38 full` prints a plain-text preview.
 
-CI runs on pull requests. Renovate maintains pinned actions
-with a seven-day release age. Versioned releases follow conventional commit
-subjects (`feat:`, `fix:`, `docs:`); the release tag and `mod.toml` version must
-agree. This change does not publish a release.
+CI runs on pull requests; Renovate keeps the pinned actions current, with a
+seven-day release age. Releases follow conventional commit subjects, and the
+release tag matches the `mod.toml` version.
 
 ## Manual test
 
-Install the PR revision in a disposable interface, place the column as above,
-and run `thurbox-cli mod check`. Open Thurbox, press F2 and grant run in the
-Interface tab. Use the refresh palette command: each provider you are logged in
-to should show a gauge, percentage and reset countdown for every
-window at 38 and 44 columns, with binding labels highlighted, or an honest
-status word. At 28 columns each provider should sit above its windows, and every
-window should still be listed. Install
-the companion extension and leave the interface idle
-across a minute boundary; its quota answer should refresh without switching
-sessions. Hide Info with F2 and show it again. Resize the column to 28 and 44
-columns and select a light and a dark theme in Settings: labels, bars and borders
-should remain within the column. Run the disposable environment with a HOME
-holding no credentials and refresh: the block should say **no configured
-providers**. The GIF above
-shows the mock-data visual path; live provider access requires your own grant.
+Install a revision in a disposable interface, place the column as above, run
+`thurbox-cli mod check`, open Thurbox, press F2 and grant run.
 
-For remote hosts, run Thurbox 2.66.0 or later (see
-[Remote host quotas](#remote-host-quotas)) with one or more `hosts.toml` hosts
-where you are logged in to a provider, and use the refresh palette command with no session
-open: each host should get its own **⇅ <host>** card with
-its own readings, beside the local block. An unreachable host should say
-**offline** and why, while the others still show gauges. With four or more
-hosts, scroll down: the fourth host's block is there too. Remove a host from
-`hosts.toml` and restart Thurbox: its block disappears. On a Thurbox release
-before 2.66.0, each host block says **host quota API unavailable** and
-the local block behaves as before.
-
-For scrolling, shrink the terminal or the column until the border shows
-`▼`, scroll the wheel over the panel to the last card (the **cpu**/**mem**
-tiles or **AUTOMATIONS**) and back to the first, then use **scroll the info panel down a
-page** from the palette. Make the terminal tall again: the counts go away.
-
-For the modeline hand-off, install the modeline: the cpu and mem tiles, the
-cost tile, the model, the primary repository and the `+`/`−` numbers leave the
-panel. Remove it and they
-come back.
+- Refresh from the palette: each provider you are logged in to shows a line
+  with a gauge, percentage and reset for every window at 38 and 44 columns, or a
+  state word. At 28 columns each provider sits above its windows.
+- Resize the column between 28 and 44 and switch between a light and a dark
+  theme: text, bars and borders stay inside the column.
+- With a HOME holding no credentials, the QUOTA card says **no configured
+  providers**.
+- With a `mux/<name>` place or an ssh `[fleets]` entry, refresh with no session
+  open: each host gets its own **⇅ <host>** card. An unreachable host says
+  **offline** and why while the others keep their gauges.
+- Shrink the terminal until the border shows `▼`, wheel down to the last card
+  and back, then page with **scroll the info panel down a page**. Make it tall
+  again: the counts go away.
+- Install the modeline: the cpu and mem tiles, the cost tile, the model, the
+  primary repository and the `+`/`−` numbers leave the panel. Remove it and
+  they come back.
 
 ## License
 
