@@ -59,7 +59,7 @@ local cases = {
     fleet = "box",
     host = "box",
     fleets = { { name = "local", places = LOCAL_PLACES }, { name = "box" } },
-    want = "Runtime: local",
+    want = "place local",
   },
   { name = "a Thurbox without place", place = nil, want = nil },
 }
@@ -97,9 +97,9 @@ for _, case in ipairs(cases) do
     local all = table.concat(lines, " "):gsub("%s+", " ")
     local ok
     if case.want then
-      ok = all:find("Runtime", 1, true) and all:find(case.want, 1, true)
+      ok = all:find("place ", 1, true) and all:find(case.want, 1, true)
     else
-      ok = not all:find("Runtime", 1, true)
+      ok = not all:find("place ", 1, true)
     end
     if not ok then
       failures = failures + 1

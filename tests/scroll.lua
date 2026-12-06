@@ -217,10 +217,10 @@ for _, width in ipairs({ 28, 36, 44 }) do
     end, "wheel")
     local rules = 0
     for _, line in ipairs(all) do
-      rules = rules + ((line ~= "" and line:gsub("─", "") == "") and 1 or 0)
+      rules = rules + ((line:find("^  %S.* ─") and line:sub(-3) == "─") and 1 or 0)
     end
     assert(rules >= 5, "section rules vanished from the panel: " .. rules)
-    for _, want in ipairs({ "fix-osc52-tmux", "Quota left", "third-host", "Automations" }) do
+    for _, want in ipairs({ "fix-osc52-tmux", "QUOTA LEFT", "third-host", "AUTOMATIONS" }) do
       assert(
         table.concat(all, "\n"):find(want, 1, true),
         "mixed content lacks " .. want .. " at width " .. width
@@ -295,20 +295,35 @@ assert(#tall == math.min(18, #shrunk), "taller viewport did not fill")
 local fits = frame(pane, width, 10000)
 assert(fits[1] == shrunk[1], "content that fits did not start at the top")
 
--- The border title says where more is, and stays plain when everything fits.
-local function title(h)
-  return pane.render({ width = width, height = h }).frame.title
+local function counts(h)
+  local overlay = pane.render({ width = width, height = h }).frame.overlay
+  local function joined(spans)
+    local out = ""
+    for _, span in ipairs(spans or {}) do
+      out = out .. span.text
+    end
+    return out
+  end
+  return joined(overlay.top_right), joined(overlay.bottom_right)
 end
-assert(title(10000) == " Info ", "content that fits gained a scroll marker")
+local function marks(h)
+  local top, bottom = counts(h)
+  return top:find("▲", 1, true) ~= nil, bottom:find("▼", 1, true) ~= nil
+end
+local up, down = marks(10000)
+assert(not up and not down, "content that fits gained a scroll marker")
 pane.on_scroll({ up = true })
 state.info_scroll = 0
-assert(title(height) == " Info ↓ ", "top of long content lacks the more-below marker")
+up, down = marks(height)
+assert(not up and down, "top of long content lacks the more-below count")
 pane.on_scroll({ up = false })
-assert(title(height) == " Info ↑↓ ", "middle of long content lacks both markers")
+up, down = marks(height)
+assert(up and down, "middle of long content lacks both counts")
 for _ = 1, 500 do
   pane.on_scroll({ up = false })
 end
-assert(title(height) == " Info ↑ ", "bottom of long content lacks the more-above marker")
+up, down = marks(height)
+assert(up and not down, "bottom of long content lacks the more-above count")
 
 -- Empty state at the smallest height: still renders, and scrolling is inert.
 thurbox, store, state = { taken_at_ms = 0, sessions = {}, metrics = {}, runs = {} }, {}, {}

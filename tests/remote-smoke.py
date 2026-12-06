@@ -205,14 +205,15 @@ try:
                 col = line.index('╭ Info')
                 return row, col, [l[col:col+44] for l in lines[row:]]
         raise AssertionError('no info border\n'+screen())
-    def wait_title(marker, timeout=10):
+    def wait_scroll(above, below, timeout=10):
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             try: _, _, column = info_column()
-            except AssertionError: column = ['']  # a frame caught mid-redraw
-            if column[0].startswith('╭ '+marker+' ─'): return column
+            except AssertionError: column = ['']
+            bottom = next((l for l in column if l.startswith('╰')), '')
+            if ('▲' in column[0]) == above and ('▼' in bottom) == below: return column
             time.sleep(.1)
-        raise AssertionError('Missing title '+marker+'\n'+screen())
+        raise AssertionError(f'Missing scroll counts above={above} below={below}\n'+screen())
     def wheel(up, count):
         row, col, _ = info_column()
         code = 64 if up else 65
@@ -222,23 +223,23 @@ try:
             tmux('send-keys','-t','hosts','-H',*report)
     tmux('resize-window','-t','hosts','-x','180','-y','16')
     to_top()
-    top = wait_title('Info ↓')
+    top = wait_scroll(False, True)
     assert any('no session selected' in l for l in top), top
-    assert not any('RAM' in l for l in top), 'short column showed its end without scrolling'
+    assert not any('mem ' in l for l in top), 'short column showed its end without scrolling'
     save('scroll-top')
     wheel(False, 200)
-    bottom = wait_title('Info ↑')
-    assert any('RAM' in l for l in bottom), 'wheel never reached the last component'
+    bottom = wait_scroll(True, False)
+    assert any('mem ' in l for l in bottom), 'wheel never reached the last component'
     save('scroll-bottom')
     wheel(True, 200)
-    back = wait_title('Info ↓')
+    back = wait_scroll(False, True)
     assert any('no session selected' in l for l in back), 'wheel never returned to the top'
     cli('ui','action','info.scroll.down','--json')
-    wait_title('Info ↑↓')
+    wait_scroll(True, True)
     save('scroll-action')
     # Tens of hosts never fit, even tall: the panel still scrolls, not crops.
     tmux('resize-window','-t','hosts','-x','180','-y','55')
-    wait_title('Info ↑↓')
+    wait_scroll(True, True)
     save('scroll-tall')
     print('Real host TUI passed: public trust, sessionless/share=false, distinct local/remote, slow isolation, TTL, errors, timeout, short-column wheel/palette scroll, '+str(len(hosts))+' hosts asked in parallel')
 except Exception:

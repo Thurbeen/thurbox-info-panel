@@ -1,4 +1,4 @@
-  Quota left · local accounts             3m ago
+  QUOTA LEFT · LOCAL ──────────────────── 3m ago
   claude
     session       ━━━━━━━━━━━───  80%  ↻ 3h
     week          ━━━━━━━━──────  60%  ↻ 1d 5h

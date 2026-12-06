@@ -1,19 +1,75 @@
 # thurbox-info-panel
 
 Session, git, agent, account quota and system readouts beside the terminal in
-[Thurbox](https://github.com/Thurbeen/thurbox). Linux and native Windows use the
-same Lua pane and platform shell worker.
+[Thurbox](https://github.com/Thurbeen/thurbox). Linux, macOS and native Windows
+use the same Lua pane and platform shell worker.
 
-![Info panel in a real Thurbox, Doom theme: wide column, then compact column](media/demo.gif)
+![The info panel beside the session tree in thurbox 3.38, Doom theme: the selection steps through three sessions and the panel follows with each session's state, agent, place, repository and diff under one header, then the quota block; F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/demo.gif)
 
-The recording runs a released Thurbox in its built-in Doom theme, with a
-disposable profile and HOME, a demo repository and mock quota answers. No
-credentials are read. Reproduce it with `vhs demo/demo.tape`, which drives
-whichever `thurbox` is first on PATH.
+The recording is thurbox and Fleet 3.38.0 with a throwaway HOME, Fleet's fake
+runtime and mock quota answers, so no agent runs and no credential is read.
+There is also an [MP4](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/demo.mp4)
+and a [capture beside the modeline](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/modeline.gif).
+Reproduce them with `demo/record.sh` (`NAME=modeline MODELINE=<modeline checkout>
+demo/record.sh` for the second).
+
+## What it shows
+
+The panel reads like the other thurbox look mods
+([status-cards](https://github.com/Thurbeen/thurbox-status-cards),
+[modeline](https://github.com/Thurbeen/thurbox-modeline),
+[mission-control](https://github.com/Thurbeen/thurbox-mission-control)):
+
+```text
+  ◐ fix-osc52 · working ──────────────────
+  agent     claude
+  place     this machine (mux)
+  repo      thurbox/fix/osc52
+  diff      +41 −12  4 files  2 untracked
+  cpu       188%  1.9 cores
+
+  AGENT · opus v2.1.3 ────────────────────
+  tokens    12.0k in / 3.0k out
+  ctx       ━━━━━━━━━━━━━━───  72%  144.0k/200.0k
+
+  QUOTA LEFT · LOCAL ─────────────────────
+  claude
+    session       ━━━━━━━━━━━───  80%  ↻ 3h
+```
+
+- Every section opens with an uppercase header and a rule tinted to its
+  colour. The selected session's header carries its state glyph, name and
+  state in the state's colour, as the session tree draws them.
+- Every value has a short lowercase label (`agent`, `place`, `diff`, `ctx`,
+  `cpu`, `mem`), and every value starts in one column.
+- Context, CPU and memory gauges turn to the warning colour at 70% and to the
+  danger colour at 90%, like the modeline's.
+- The border carries the panel's key (`F2 hide`) at the bottom left, and how
+  many lines are above (`▲ 3`) and below (`▼ 4`) when the column is too short.
+
+### Beside the modeline
+
+With the [modeline](https://github.com/Thurbeen/thurbox-modeline) installed,
+the panel stops repeating what the modeline row already shows:
+
+| Moved to the modeline | Stays in the panel |
+| --- | --- |
+| the primary repository and branch | further repositories and the base branch |
+| `+`/`−` lines, files changed, ahead and behind | untracked files and a dirty tree with no diff |
+| the agent's model and cost | the agent's version, time, tokens, context with its size, lines and cache |
+| the SYSTEM section (machine CPU and memory) | the session's own CPU and memory |
+
+The place's full name (`this machine (mux)`), activity, signal and every quota
+block stay too: the modeline shows none of them. Remove the modeline and the
+panel shows everything again.
+
+On a narrow terminal the modeline drops whole facts, machine load and cost
+first. The panel does not know what the modeline dropped, so those facts are
+then on neither. Widen the terminal, or remove the modeline, to see them.
 
 ## Install
 
-Requires Thurbox **3.24.0 or later**. Install the pane:
+Requires Thurbox **3.38.0 or later**. Install the pane:
 
 ```sh
 thurbox-cli mod install git+https://github.com/Thurbeen/thurbox-info-panel
@@ -32,13 +88,31 @@ Run `thurbox-cli mod check`, then press **F2** or click **info**. It follows
 `store.selected`; it is a readout and does not take keyboard focus. The compact
 layout below 36 columns drops the padded label column.
 
+Remove it with `thurbox-cli mod remove info_panel` and delete the layout entry.
+
+## Keys and commands
+
+The panel claims one global key, **F2**, the same one it always had; it adds
+none. It has no pane keys because it never takes focus. Every action is in the
+command palette: **^P**, thurbox's **Commands**, or **ctrl+space** with the
+command-palette mod, whose keys view lists F2 too:
+
+| Action | Palette entry | Key |
+| --- | --- | --- |
+| `info.toggle` | show or hide the info panel | F2 |
+| `info.quota.refresh` | refresh account quotas on all hosts | |
+| `info.scroll.down` | scroll the info panel down a page | |
+| `info.scroll.up` | scroll the info panel up a page | |
+
+Bind the scroll actions in `ui.json` bindings if you want keys for them.
+
 When the column is too short for everything, the whole panel scrolls: the wheel
 over it moves one line per report, and the palette's **scroll the info panel
 down a page** and **up a page** do the same without a mouse (bind them to keys
-in your keymap if you like; the panel takes no keys of its own). The border title
-reads **Info ↓**, **Info ↑↓** or **Info ↑** while more is below, on both sides or
-above; the position is kept to what fits after a resize or a refresh. Theme roles follow the
-selected light or dark palette.
+in `ui.json` bindings if you like; the panel takes no keys of its own). The border
+counts the lines above (`▲ 3`, top right) and below (`▼ 4`, bottom right), as
+thurbox's own lists do; the position is kept to what fits after a resize or a
+refresh. Theme roles follow the selected light or dark palette.
 
 ### Account quotas
 
@@ -121,7 +195,7 @@ Each provider gets a name line, and every window it reports gets its own gauge,
 after fleet's queue-pane FUEL rows:
 
 ```text
-  Quota left · local accounts             3m ago
+  QUOTA LEFT · LOCAL ──────────────────── 3m ago
   claude
     session       ━━━━━━━━━━━───  80%  ↻ 3h
     week          ━━━━━━━━──────  60%  ↻ 1d 5h
@@ -174,7 +248,7 @@ read or shown. On Windows the panel shows **not read on Windows yet**.
 ### Remote host quotas
 
 Every other machine your sessions can run on gets its own block below the local
-one, **Quota left · remote · <host>**; scroll the panel to reach the later ones.
+one, **QUOTA LEFT · <host>**; scroll the panel to reach the later ones.
 The machines come from two places, one block per machine:
 
 - each `mux/<name>` Fleet place (`mux/devbox` is reached as `ssh devbox`),
@@ -242,14 +316,14 @@ entry. Mod updates use `thurbox-cli mod update`.
 
 | Section | Source |
 | --- | --- |
-| Session, parent, host, runtime, activity and signal | selected session snapshot |
-| Repositories, base, changes and sync | session directories and git snapshot |
-| Process CPU and RAM | `metrics.sessions[id]` |
-| Agent cost, tokens, context, time, cache and lines | optional agent statusline metrics |
-| System CPU and RAM | `metrics.system` |
+| Session header, agent, parent, host, place, activity and signal | selected session snapshot |
+| `repo`, `base`, `diff` and `sync` | session directories and git snapshot |
+| The session's own `cpu` and `mem` | `metrics.sessions[id]` |
+| Agent `cost`, `time`, `tokens`, `ctx`, `lines` and `cache` | optional agent statusline metrics |
+| SYSTEM `cpu` and `mem` | `metrics.system` |
 | Enabled automations and schedules | `thurbox.automations` |
 
-**Runtime** names the place the session runs on in the wording of Thurbox's
+**place** names the place the session runs on in the wording of Thurbox's
 place picker: **this machine (herdr)** for a runtime's local place, **a mux
 place** for another one. It reads `session.place`, published since Thurbox
 **3.26.0**; on an older Thurbox the row is omitted. Until the session's Fleet
@@ -276,10 +350,16 @@ unavailable, untrusted and stale readings; render tests cover 28, 44 and 80 colu
 requests from drawing. `tests/snapshots/` pins the quota section at 50 and 30 columns
 (`lua tests/snapshot.lua .cache/check/ui --update` rewrites them), and
 `tests/format.lua` pins the duration format at its boundaries.
+`tests/look.lua` checks the label column, the headers, the border hint and
+what steps aside for the modeline; `tests/look.py` checks the same in a real
+TUI, with the palette's action list.
 Native Windows CI installs and checks the same mod.
 A separate CI job installs, inspects and uninstalls the companion extension on
 Thurbox 2.51.7, its own floor (`python3 tests/extension-smoke.py`); Thurbox 3
 has no extensions.
+
+`demo/record.sh` records the demo from the working tree into `.demo/`, which
+git ignores. Media is never committed: it goes up as release assets.
 
 With `INFO_PANEL_CORE_BIN` naming a directory holding a `thurbox` and
 `thurbox-cli` of 2.66.0 or later, the gate also runs
@@ -323,7 +403,7 @@ shows the mock-data visual path; live provider access requires your own grant.
 For remote hosts, run Thurbox 2.66.0 or later (see
 [Remote host quotas](#remote-host-quotas)) with one or more `hosts.toml` hosts
 where you are logged in to a provider, and use the refresh palette command with no session
-open: each host should get its own **Quota left · remote · <host>** block with
+open: each host should get its own **QUOTA LEFT · <host>** block with
 its own readings, beside the local block. An unreachable host should say
 **offline** and why, while the others still show gauges. With four or more
 hosts, scroll down: the fourth host's block is there too. Remove a host from
@@ -331,11 +411,14 @@ hosts, scroll down: the fourth host's block is there too. Remove a host from
 before 2.66.0, each host block says **host quota API unavailable** and
 the local block behaves as before.
 
-For scrolling, shrink the terminal or the column until the title shows
-**Info ↓**, scroll the wheel over the panel to the last section (**System** or
-**Automations**) and back to the first, then use **scroll the info panel down a
-page** from the palette. Make the terminal tall again: the title goes back to
-**Info**.
+For scrolling, shrink the terminal or the column until the border shows
+`▼`, scroll the wheel over the panel to the last section (**SYSTEM** or
+**AUTOMATIONS**) and back to the first, then use **scroll the info panel down a
+page** from the palette. Make the terminal tall again: the counts go away.
+
+For the modeline hand-off, install the modeline: the SYSTEM section, the
+primary repository and the `+`/`−` row leave the panel. Remove it and they
+come back.
 
 ## License
 
