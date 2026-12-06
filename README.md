@@ -4,7 +4,7 @@ A [thurbox](https://github.com/Thurbeen/thurbox) column of framed cards for the
 selected session (state, place, git, agent context, cost and tokens), account
 quotas on this machine and on remote hosts, CPU and memory, and automations.
 
-![The info panel beside the session tree: framed cards for the selected session, its agent's context, cost and tokens, one quota line per window and the machine's CPU and memory, all within 38 columns; F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.gif)
+![The info panel beside the session tree: framed cards for the selected session, its agent's context, cost and tokens, one quota line per window and the machine's CPU and memory, all within 38 columns; F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.5.0/demo.gif)
 
 `demo/record.sh` records the demo with Fleet's fake runtime and mock numbers.
 

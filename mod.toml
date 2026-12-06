@@ -1,12 +1,12 @@
 name = "info-panel"
 description = "Session, git, agent, account quota and system readouts"
-version = "v0.4.0"
+version = "v0.5.0"
 requires_thurbox = ">=3.38.0"
 
 pane = { source = "info_panel.lua", path = "mods/30_info_panel.lua" }
 
 [gallery]
-media = "https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.4.0/demo.gif"
+media = "https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.5.0/demo.gif"
 media_alt = "The info panel beside the session tree: framed cards for the selected session, its agent, one quota line per window and the machine load, all within 38 columns; the selection steps through three sessions and F2 hides the panel and shows it again"
 platforms = ["Linux", "macOS", "Windows"]
 notes = "Keys: F2 shows or hides the panel; its actions are in the command palette. Declares one capability, run, to read account quotas with curl and ssh. Settings: info.lean leaves out machine load, cost, model, main repository, diff numbers and ahead/behind; info.accounts adds quota lanes for extra Claude and Codex credential homes. Needs a layout column (see the README) and thurbox 3.38.0 or later."
