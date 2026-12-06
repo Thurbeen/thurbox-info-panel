@@ -1,9 +1,11 @@
 --- The POSIX sh program that reads each provider's quota on one machine. It
 --- prints `@@at <epoch>`, then one `@@<provider> <status>` frame per provider
 --- with a credential, followed by the provider's response body. The status is
---- the HTTP code, `missing <tool>`, or `keyonly` for a key whose provider has
---- no quota API. Tokens reach curl only on its standard input (`-K -`), never
---- in an argument. Holds no single quote, so it can travel single-quoted to
+--- the HTTP code, `missing <tool>`, `keyonly` for a key whose provider has
+--- no quota API, or `nologin` for an extra account home with no credential.
+--- `info_accounts`, when the caller sets it, lists extra homes as
+--- `<provider>|<name>|<home>` words; each answers as `@@<provider>@<name>`.
+--- Tokens reach curl only on its standard input (`-K -`), never in an argument. Holds no single quote, so it can travel single-quoted to
 --- another machine.
 return [==[
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -122,7 +124,7 @@ codex_config() {
 codex() {
   [ -n "$codex_token" ] || return 0
   if ! has curl; then
-    frame codex "missing curl" ""
+    frame "${1:-codex}" "missing curl" ""
     return 0
   fi
   fetch codex_config 5 https://chatgpt.com/backend-api/wham/usage
@@ -131,7 +133,7 @@ codex() {
     fetch codex_config 5 https://chatgpt.com/backend-api/codex/usage
     case $rejected:$code in 401:2* | 403:2*) ;; 401:* | 403:*) code=$rejected ;; esac
   fi
-  frame codex "$code" "$body"
+  frame "${1:-codex}" "$code" "$body"
 }
 
 copilot_file=${XDG_CONFIG_HOME:-$HOME/.config}/github-copilot/apps.json
@@ -652,6 +654,37 @@ muse() {
   printf "%s\n" "$answer"
 }
 
+account_reader() {
+  case $1 in
+    claude)
+      claude_token=
+      claude_file=$3/.credentials.json
+      if [ -r "$claude_file" ]; then
+        claude_token=$(within claudeAiOauth < "$claude_file" | field accessToken)
+      fi
+      if [ -z "$claude_token" ]; then
+        frame "claude@$2" nologin ""
+      else
+        send "claude@$2" claude_config 8 https://api.anthropic.com/api/oauth/usage
+      fi
+      ;;
+    codex)
+      codex_token=
+      codex_account=
+      codex_file=$3/auth.json
+      if [ -r "$codex_file" ]; then
+        codex_token=$(field access_token < "$codex_file")
+        codex_account=$(field account_id < "$codex_file")
+      fi
+      if [ -z "$codex_token" ]; then
+        frame "codex@$2" nologin ""
+      else
+        codex "codex@$2"
+      fi
+      ;;
+  esac
+}
+
 umask 077
 readers="claude codex copilot opencode minimax mimo deepseek openrouter elevenlabs commandcode"
 readers="$readers cursor kimi devin alibaba higgsfield_quota muse antigravity"
@@ -668,9 +701,20 @@ trap "exit 1" HUP INT TERM
 for reader in $readers; do
   "$reader" > "$answers/$reader" &
 done
+accounts=0
+for account in ${info_accounts:-}; do
+  accounts=$((accounts + 1))
+  rest=${account#*"|"}
+  account_reader "${account%%"|"*}" "${rest%%"|"*}" "${rest#*"|"}" > "$answers/account.$accounts" &
+done
 wait
 for reader in $readers; do
   cat "$answers/$reader"
+done
+index=0
+while [ "$index" -lt "$accounts" ]; do
+  index=$((index + 1))
+  cat "$answers/account.$index"
 done
 exit 0
 ]==]

@@ -8,16 +8,6 @@ import subprocess
 import tempfile
 import time
 
-MODELINE_STUB = '''return {
-  name = "modeline",
-  slot = "modeline",
-  strip = true,
-  pure = true,
-  render = function()
-    return { type = "text", text = "MODELINE-STUB" }
-  end,
-}
-'''
 
 source = Path('.cache/check').resolve()
 cache = Path.home()/'.cache'
@@ -76,9 +66,8 @@ with tempfile.TemporaryDirectory(prefix='info-look-', dir=cache) as scratch:
         assert action in actions, action + ' missing from the palette actions'
     assert 'show or hide the info panel' in actions, actions
 
-    (ui/'mods'/'88_modeline.lua').write_text(MODELINE_STUB)
-    screen, _ = screen_once(root, ui, lambda s: 'MODELINE-STUB' in s and '╭ QUOTA' in s, 'beside-modeline')
-    assert 'MODELINE-STUB' in screen, screen
-    assert '╭ QUOTA' in screen, 'quota stays beside a modeline\n' + screen
-    assert '╭ cpu' not in screen, 'the modeline shows machine load\n' + screen
-print('Look e2e passed: cards, tiles, hint, palette actions, modeline hand-off')
+    (root/'config'/'ui.json').write_text(json.dumps({'settings': {'info.lean': True}}))
+    screen, _ = screen_once(root, ui, lambda s: '╭ QUOTA' in s, 'lean')
+    assert '╭ QUOTA' in screen, 'quota stays in lean\n' + screen
+    assert '╭ cpu' not in screen, 'lean leaves out machine load\n' + screen
+print('Look e2e passed: cards, tiles, hint, palette actions, lean setting')

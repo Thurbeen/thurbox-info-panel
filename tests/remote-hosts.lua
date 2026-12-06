@@ -263,10 +263,7 @@ run_forget = function(key)
   thurbox.runs[key] = nil
 end
 run = function(key, program, opts)
-  assert(
-    program:find("@@at", 1, true) and not program:find("quota-axi", 1, true),
-    "quota refresh runs the probe"
-  )
+  assert(program:find(host_quota.PROBE, 1, true), "quota refresh runs the probe")
   assert(opts.session == nil, "machine quotas must not depend on a live session")
   assert(opts.machine == "local", "Thurbox runs mod programs on this machine only")
   assert(opts.ttl >= 60 and opts.timeout <= 30)

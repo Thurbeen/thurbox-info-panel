@@ -329,10 +329,7 @@ for _, case in ipairs(cases) do
     local asks = 0
     run = not case.untrusted
         and function(key, cmd, opts)
-          assert(
-            key == "quota" and cmd:find("@@at", 1, true) and not cmd:find("quota-axi", 1, true),
-            "local command is the probe"
-          )
+          assert(key == "quota" and cmd == dofile("lib/probe.lua"), "local command is the probe")
           -- Thurbox fails a run with no session before starting it.
           assert(opts.session == "demo", "account quota must run in a local session")
           assert(opts.ttl >= 60 and opts.timeout <= 30)

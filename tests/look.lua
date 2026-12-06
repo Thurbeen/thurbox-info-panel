@@ -43,12 +43,16 @@ end
 
 local SEVERAL = io.open("tests/fixtures/several.txt"):read("a")
 
-local function snapshot(mods)
+local function snapshot(lean)
   store = { selected = "demo" }
   thurbox = {
     taken_at_ms = 1791374400000,
-    mods = mods,
-    registry = { settings = {}, keys = { { key = "f2", action = "info.toggle" } } },
+    registry = {
+      settings = {
+        { plugin = "info", id = "lean", type = "boolean", value = lean == true, default = false },
+      },
+      keys = { { key = "f2", action = "info.toggle" } },
+    },
     theme = { roles = {} },
     hosts = { { name = "local", detail = "this machine (mux)", backend = "" } },
     sessions = {
@@ -102,8 +106,8 @@ local function snapshot(mods)
   return thurbox
 end
 
-local function render(mods, width, height)
-  snapshot(mods)
+local function render(lean, width, height)
+  snapshot(lean)
   local pane = dofile("info_panel.lua")
   local tree = pane.render({ width = width, height = height or 200 })
   local lines, titles = flatten(tree, {}, {})
@@ -137,7 +141,7 @@ end
 
 for _, width in ipairs({ 38, 44, 56 }) do
   check("session card @" .. width, function()
-    local lines, titles = render({}, width)
+    local lines, titles = render(nil, width)
     assert(has_title(titles, "fix%-osc52"), "session card titled by the session")
     assert(find(lines, "claude"), "agent inside the session card")
     assert(
@@ -147,14 +151,14 @@ for _, width in ipairs({ 38, 44, 56 }) do
     assert(find(lines, "%+41 −12"), "diff inside the session card")
   end)
   check("tiles @" .. width, function()
-    local _, titles = render({}, width)
+    local _, titles = render(nil, width)
     for _, tile in ipairs({ "ctx", "cost", "tokens" }) do
       assert(has_title(titles, "^ ?" .. tile .. " ?$"), "tile " .. tile)
     end
     assert(has_title(titles, "^ ?cpu ?$") and has_title(titles, "^ ?mem ?$"), "machine tiles")
   end)
   check("one line per quota window @" .. width, function()
-    local lines, titles = render({}, width)
+    local lines, titles = render(nil, width)
     assert(has_title(titles, "QUOTA"), "quota card")
     assert(find(lines, "claude .*%d+%%"), "provider and its first window on one line")
     local windows = 0
@@ -168,26 +172,36 @@ for _, width in ipairs({ 38, 44, 56 }) do
 end
 
 check("fits a 38x61 column without scrolling", function()
-  local _, _, tree = render({}, 38, 61)
+  local _, _, tree = render(nil, 38, 61)
   assert(
     not spans_text(tree.frame.overlay.bottom_right):find("▼", 1, true),
     "needed scrolling at 38x61"
   )
 end)
 
-check("what the modeline shows steps aside", function()
-  local lines, titles = render({ { name = "modeline", state = "drawn" } }, 38)
-  assert(not has_title(titles, "^ ?cpu ?$"), "machine tiles beside a modeline")
-  assert(not has_title(titles, "^ ?cost ?$"), "cost tile beside a modeline")
+check("lean leaves out what a status line shows", function()
+  local lines, titles = render(true, 38)
+  assert(not has_title(titles, "^ ?cpu ?$"), "machine tiles in lean")
+  assert(not has_title(titles, "^ ?cost ?$"), "cost tile in lean")
   assert(has_title(titles, "^ ?time ?$"), "time takes the cost tile's place")
-  assert(not find(lines, "%+41"), "diff beside a modeline")
+  assert(not find(lines, "%+41"), "diff in lean")
   assert(find(lines, "2 untracked"), "untracked stays")
   assert(has_title(titles, "QUOTA"), "quota stays")
 end)
 
-check("a failed modeline does not hide anything", function()
-  local _, titles = render({ { name = "modeline", state = "failed", error = "boom" } }, 38)
-  assert(has_title(titles, "^ ?cpu ?$"), "machine tiles hidden by a broken modeline")
+check("lean is off by default", function()
+  local _, titles = render(nil, 38)
+  assert(has_title(titles, "^ ?cpu ?$"), "machine tiles hidden without lean")
+  local declared
+  for _, setting in ipairs(dofile("info_panel.lua").settings or {}) do
+    if setting.id == "lean" then
+      declared = setting
+    end
+  end
+  assert(
+    declared and declared.default == false and declared.desc,
+    "the pane declares a lean setting"
+  )
 end)
 
 local function overflows(node, room, out)
@@ -225,8 +239,8 @@ end
 
 check("every line fits its own card at 19-80 columns, big numbers", function()
   for width = 19, 80 do
-    for _, mods in ipairs({ {}, { { name = "modeline", state = "drawn" } } }) do
-      local world = snapshot(mods)
+    for _, lean in ipairs({ false, true }) do
+      local world = snapshot(lean)
       local agent = world.metrics.sessions.demo.agent
       agent.input_tokens, agent.output_tokens = 285000, 12000
       agent.lines_added, agent.lines_removed = 1234, 567
@@ -246,7 +260,7 @@ end)
 
 check("agent numbers stay whole at narrow widths", function()
   for width = 19, 30 do
-    local lines = render({}, width)
+    local lines = render(nil, width)
     local at = " @" .. width
     assert(find(lines, "72%%"), "ctx lost" .. at)
     assert(find(lines, "%$0%.42"), "cost lost" .. at)
@@ -259,7 +273,7 @@ check("agent numbers stay whole at narrow widths", function()
 end)
 
 check("no providers and no session fit a 19-column panel", function()
-  local world = snapshot({})
+  local world = snapshot(false)
   store = { selected = "none" }
   world.runs.quota.stdout = "@@at 1791374400\n"
   local tree = dofile("info_panel.lua").render({ width = 19, height = 200 })
@@ -267,10 +281,24 @@ check("no providers and no session fit a 19-column panel", function()
   assert(#bad == 0, table.concat(bad, "; "))
 end)
 
+check("account lanes read by name under their provider at 28-56 columns", function()
+  local claude = SEVERAL:match("\n@@claude 200\n(:[^\n]*)")
+  local extra = "@@claude@work 200\n" .. claude .. "\n@@claude@spare nologin\n:\n"
+  for _, width in ipairs({ 28, 38, 56 }) do
+    local world = snapshot(false)
+    world.runs.quota.stdout = SEVERAL .. extra
+    local lines = flatten(dofile("info_panel.lua").render({ width = width, height = 200 }), {}, {})
+    assert(find(lines, "· work"), "the work lane is not named at " .. width)
+    local spare = find(lines, "· spare")
+    assert(spare, "the spare lane is not named at " .. width)
+    assert(spare:find("logged out", 1, true) or find(lines, "logged out"), "spare reads logged out")
+  end
+end)
+
 check("key hint on the bottom border", function()
-  local _, _, tree = render({}, 38)
+  local _, _, tree = render(nil, 38)
   assert(spans_text(tree.frame.overlay.bottom_left):find("F2 hide", 1, true), "no F2 hint")
 end)
 
 assert(failures == 0, failures .. " look cases failed")
-print("Look cases passed: session card, tiles, one line per window, fits 38x61, modeline hand-off")
+print("Look cases passed: session card, tiles, one line per window, fits 38x61, lean")
