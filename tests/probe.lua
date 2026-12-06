@@ -407,7 +407,7 @@ local GH_HOSTS = "ghe.example.com:\n    oauth_token: other-host-token\n    user:
 local pane, asked = pane_with(snapshot())
 assert(asked.quota, "the pane asked for no local quota")
 assert(asked.quota.opts.machine == "local", "local quota must run on this machine")
-assert(not asked.quota.program:find("quota-axi", 1, true), "the program still runs quota-axi")
+assert(asked.quota.program == dofile("lib/probe.lua"), "local quota must run the panel's own probe")
 local all = scenario("all", {
   files = {
     [".claude/.credentials.json"] = CLAUDE_FILE,
@@ -1113,6 +1113,8 @@ local WORK_TOKEN = "fixture-claude-work-SECRET"
 local GONE_TOKEN = "fixture-claude-gone-SECRET"
 local SIDE_TOKEN = "fixture-codex-side-SECRET"
 SECRETS.claude_work, SECRETS.claude_gone, SECRETS.codex_side = WORK_TOKEN, GONE_TOKEN, SIDE_TOKEN
+local codex_side_file = (CODEX_FILE:gsub(SECRETS.codex:gsub("%p", "%%%0"), SIDE_TOKEN))
+assert(codex_side_file:find(SIDE_TOKEN, 1, true), "the side home holds the side token")
 local function claude_file(token)
   return '{"claudeAiOauth":{"accessToken":"' .. token .. '"}}'
 end
@@ -1122,7 +1124,7 @@ local accounts = scenario("accounts", {
     [".claude-work/.credentials.json"] = claude_file(WORK_TOKEN),
     [".claude-gone/.credentials.json"] = claude_file(GONE_TOKEN),
     [".codex/auth.json"] = CODEX_FILE,
-    [".codex-side/auth.json"] = (CODEX_FILE:gsub(SECRETS.codex, SIDE_TOKEN)),
+    [".codex-side/auth.json"] = codex_side_file,
   },
   serve = { claude = "claude.json", ["codex-wham"] = "codex.json" },
   stub_files = { ["claude.deny"] = GONE_TOKEN },
@@ -1171,7 +1173,10 @@ local program = asked.quota.program
 assert(program ~= plain_program, "info.accounts did not reach the probe")
 assert(not program:find("x$y", 1, true), "an unsafe account name reached the program")
 assert(not program:find('claude"x', 1, true), "an unsafe home reached the program")
-assert(not program:find("quota-axi", 1, true), "account lanes must not use quota-axi")
+assert(
+  program:match('^info_accounts="[^\n]*"\n(.*)$') == plain_program,
+  "account lanes must run the panel's own probe behind one info_accounts line"
+)
 local lanes_answer = kernel_run(program, accounts)
 assert_no_secret(accounts, lanes_answer)
 local lanes_reading = quota.parse(lanes_answer, os.time(), 30)
@@ -1201,5 +1206,41 @@ for _, want in ipairs({ "· work", "· gone", "· side", "logged out" }) do
   assert(screen:find(want, 1, true), "screen lacks " .. want .. ":\n" .. screen)
 end
 print("info.accounts: one lane per extra credential home, default first, read by the panel's probe")
+
+local side_denied = scenario("accounts-side-denied", {
+  files = {
+    [".codex/auth.json"] = CODEX_FILE,
+    [".codex-side/auth.json"] = codex_side_file,
+  },
+  serve = { ["codex-wham"] = "codex.json" },
+  stub_files = { ["codex-wham.deny"] = SIDE_TOKEN },
+})
+local _, side_asked = with_accounts("codex:side=" .. side_denied.home .. "/.codex-side")
+local side_reading = quota.parse(kernel_run(side_asked.quota.program, side_denied), os.time(), 30)
+local side_lanes = {}
+for _, row in ipairs(side_reading.rows) do
+  side_lanes[#side_lanes + 1] = row.provider .. "/" .. row.account .. "=" .. tostring(row.status)
+end
+assert(
+  table.concat(side_lanes, " ") == "codex/default=fresh codex/side=auth needed",
+  "the codex side lane must send its own token: " .. table.concat(side_lanes, " ")
+)
+local long_name = string.rep("n", 33)
+local _, limits = with_accounts(table.concat({
+  "claude:twice=" .. home .. "/.claude-work",
+  "claude:twice=" .. home .. "/.claude-gone",
+  "claude:" .. long_name .. "=" .. home .. "/.claude-work",
+}, ";"))
+local _, twice_count = limits.quota.program:gsub("claude|twice|", "")
+assert(twice_count == 1, "a repeated account name must give one lane")
+assert(
+  not limits.quota.program:find(".claude-gone", 1, true),
+  "the first entry of a repeated name wins"
+)
+assert(
+  not limits.quota.program:find(long_name, 1, true),
+  "a name over 32 characters must be ignored"
+)
+print("info.accounts: each home sends its own token; repeated and overlong names are ignored")
 
 os.execute("rm -rf '" .. scratch .. "'")
