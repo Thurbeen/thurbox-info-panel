@@ -43,7 +43,7 @@ The panel never takes keyboard focus.
 | --- | --- |
 | F2 | Show or hide the panel (global) |
 
-| Palette action | What it does |
+| Palette entry | Action |
 | --- | --- |
 | show or hide the info panel | `info.toggle`, also on F2 |
 | refresh account quotas on all hosts | `info.quota.refresh` |
@@ -127,19 +127,22 @@ Then delete the `info` column from `layout.lua`.
 - Capability `run`, to read account quotas with `curl` and remote hosts with
   `ssh`.
 - Linux, macOS or Windows. On Windows the panel shows no quotas: the QUOTA card
-  says **not read on Windows yet**.
+  says **not read on Windows yet**, and each host card says remote quota needs
+  thurbox on a POSIX machine.
 - `sh` and `curl` for quotas; `sqlite3` for Cursor; `bl` for Alibaba;
   `higgsfield` for Higgsfield; `ssh` for remote hosts.
 
 ## Limits
 
 - With the [modeline](https://github.com/Thurbeen/thurbox-modeline) installed,
-  the panel leaves out what the modeline shows.
+  the panel leaves out what the modeline shows. On a narrow terminal, what the
+  modeline drops is then on neither.
 
 ## Develop
 
 - `bash scripts/check.sh` runs StyLua, Selene, rumdl, the Lua tests and a tmux
-  smoke test. It needs Python 3, Node.js, Lua 5.4 or later, thurbox and tmux on `PATH`.
+  smoke test. It needs Python 3, Node.js, Lua 5.4 or later, thurbox, tmux,
+  StyLua, Selene and rumdl on `PATH`.
 - `INFO_PANEL_CORE_BIN=<dir with thurbox and thurbox-cli>` makes the gate also
   run the remote-host smoke test.
 - `lua dev/preview.lua .cache/check/ui 38 full` prints a plain-text preview.
