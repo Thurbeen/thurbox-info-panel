@@ -1197,7 +1197,7 @@ assert(
 assert(read(accounts.log .. "/claude.config") ~= "", "the claude endpoint was not asked")
 thurbox.runs.quota = lanes_answer
 screen = render(pane)
-for _, want in ipairs({ "claude · work", "claude · gone", "codex · side", "logged out" }) do
+for _, want in ipairs({ "· work", "· gone", "· side", "logged out" }) do
   assert(screen:find(want, 1, true), "screen lacks " .. want .. ":\n" .. screen)
 end
 print("info.accounts: one lane per extra credential home, default first, read by the panel's probe")

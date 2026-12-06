@@ -281,6 +281,20 @@ check("no providers and no session fit a 19-column panel", function()
   assert(#bad == 0, table.concat(bad, "; "))
 end)
 
+check("account lanes read by name under their provider at 28-56 columns", function()
+  local claude = SEVERAL:match("\n@@claude 200\n(:[^\n]*)")
+  local extra = "@@claude@work 200\n" .. claude .. "\n@@claude@spare nologin\n:\n"
+  for _, width in ipairs({ 28, 38, 56 }) do
+    local world = snapshot(false)
+    world.runs.quota.stdout = SEVERAL .. extra
+    local lines = flatten(dofile("info_panel.lua").render({ width = width, height = 200 }), {}, {})
+    assert(find(lines, "· work"), "the work lane is not named at " .. width)
+    local spare = find(lines, "· spare")
+    assert(spare, "the spare lane is not named at " .. width)
+    assert(spare:find("logged out", 1, true) or find(lines, "logged out"), "spare reads logged out")
+  end
+end)
+
 check("key hint on the bottom border", function()
   local _, _, tree = render(nil, 38)
   assert(spans_text(tree.frame.overlay.bottom_left):find("F2 hide", 1, true), "no F2 hint")

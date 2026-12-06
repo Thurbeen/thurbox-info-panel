@@ -780,8 +780,13 @@ local function quota_lines(reading, room, now)
   local numbers = PERCENT_COLS + RESET_COLS
   local inline = room - (PROVIDER_COLS + 2) - (WINDOW_COLS + 1) - numbers >= BAR_MIN
   local longest_provider, longest_label = 0, 0
-  for _, row in ipairs(reading.rows) do
-    longest_provider = math.max(longest_provider, widgets.len(account_label(row)))
+  local labels, previous = {}, nil
+  for index, row in ipairs(reading.rows) do
+    labels[index] = (row.account ~= "default" and row.provider == previous)
+        and ("· " .. row.account)
+      or account_label(row)
+    previous = row.provider
+    longest_provider = math.max(longest_provider, widgets.len(labels[index]))
     for _, window in ipairs(row.windows or {}) do
       longest_label = math.max(longest_label, widgets.len(window_label(window.label, room)))
     end
@@ -805,8 +810,9 @@ local function quota_lines(reading, room, now)
     cells = 0
   end
   local lines = {}
-  for _, row in ipairs(reading.rows) do
-    local provider = fit_columns(account_label(row), inline and provider_cols or room - 1)
+  for index, row in ipairs(reading.rows) do
+    local label = inline and labels[index] or account_label(row)
+    local provider = fit_columns(label, inline and provider_cols or room - 1)
     local name = {
       text = " " .. widgets.pad(provider, inline and provider_cols + 1 or 0),
       style = { fg = theme.text, bold = true },
