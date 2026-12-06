@@ -398,7 +398,7 @@ local function name_of(id)
 end
 
 local CARD_BORDERS = 2
-local TILE_MIN = 9
+local RIGHT_MARGIN = 1
 local PROVIDER_COLS = 7
 local WINDOW_COLS = 8
 local PERCENT_COLS = 5
@@ -422,7 +422,7 @@ local function line(spans)
 end
 
 local function card_width(width)
-  return inner_width(width) - CARD_BORDERS
+  return inner_width(width) - CARD_BORDERS - RIGHT_MARGIN
 end
 
 local function card(title, colour, lines, right, cols)
@@ -595,7 +595,7 @@ local function session_card(session, own, width, lean)
 end
 
 local function tile(label, value, detail, cols)
-  local room = cols - CARD_BORDERS
+  local room = cols - CARD_BORDERS - RIGHT_MARGIN
   local lines = {
     clip({ { text = " " .. value.text, style = value.style } }, room),
     detail and clip(joined({ { text = " " } }, detail), room) or { { text = "" } },
@@ -621,19 +621,48 @@ local function tiles_card(tiles, width)
   return card("agent", theme.muted, lines)
 end
 
+local function tile_widths(count, width)
+  local room = inner_width(width)
+  local each = math.floor(room / count)
+  local widths = {}
+  for index = 1, count do
+    widths[index] = (index == count) and (room - each * (count - 1)) or each
+  end
+  return widths
+end
+
 local function tiles_row(tiles, width)
   if #tiles == 0 then
     return nil
   end
-  local room = inner_width(width)
-  local each = math.floor(room / #tiles)
+  local widths = tile_widths(#tiles, width)
   local children = {}
   for index, entry in ipairs(tiles) do
-    local cols = (index == #tiles) and (room - each * (#tiles - 1)) or each
-    children[#children + 1] =
-      tile(entry.label, entry.value, entry.detail and entry.detail(cols - CARD_BORDERS - 1), cols)
+    local cols = widths[index]
+    children[#children + 1] = tile(
+      entry.label,
+      entry.value,
+      entry.detail and entry.detail(cols - CARD_BORDERS - RIGHT_MARGIN - 1),
+      cols
+    )
   end
   return { type = "box", axis = "horizontal", len = 4, children = children }
+end
+
+local function tiles_fit(tiles, width)
+  local widths = tile_widths(#tiles, width)
+  for index, entry in ipairs(tiles) do
+    local room = widths[index] - CARD_BORDERS - RIGHT_MARGIN
+    local detail = entry.detail and entry.detail(room - 1) or {}
+    if
+      widgets.len(entry.label) + 2 > room
+      or widgets.len(entry.value.text) + 1 > room
+      or cols(detail) + 1 > room
+    then
+      return false
+    end
+  end
+  return true
 end
 
 local function agent_tiles(m, width, lean)
@@ -651,7 +680,7 @@ local function agent_tiles(m, width, lean)
         local size = m.context_window and compact_tokens(m.context_window) or nil
         local cells = room - (size and widgets.len(size) + 1 or 0)
         local spans = bar(ratio, math.max(1, cells), tone)
-        if size and cells >= 1 then
+        if size then
           spans[#spans + 1] = { text = " " .. size, style = { fg = theme.muted } }
         end
         return spans
@@ -694,7 +723,7 @@ local function agent_tiles(m, width, lean)
       end,
     }
   end
-  if #tiles > 0 and inner_width(width) / #tiles < TILE_MIN then
+  if #tiles > 0 and not tiles_fit(tiles, width) then
     return tiles_card(tiles, width)
   end
   return tiles_row(tiles, width)
@@ -786,15 +815,17 @@ local function quota_lines(reading, room, now)
         and ("· " .. row.account)
       or account_label(row)
     previous = row.provider
-    longest_provider = math.max(longest_provider, widgets.len(labels[index]))
     for _, window in ipairs(row.windows or {}) do
       longest_label = math.max(longest_label, widgets.len(window_label(window.label, room)))
     end
   end
-  local provider_cols = math.max(
-    PROVIDER_COLS,
-    math.min(longest_provider, room - 2 - (WINDOW_COLS + 1) - numbers - BAR_ROOMY)
-  )
+  local provider_cap = room - 2 - (WINDOW_COLS + 1) - numbers - BAR_ROOMY
+  for _, label in ipairs(labels) do
+    if widgets.len(label) <= provider_cap then
+      longest_provider = math.max(longest_provider, widgets.len(label))
+    end
+  end
+  local provider_cols = math.max(PROVIDER_COLS, longest_provider)
   local indent = inline and provider_cols + 2 or STACKED_INDENT
   local label_cols = math.max(1, math.min(WINDOW_COLS, room - indent - 1 - numbers))
   if inline then
@@ -812,13 +843,14 @@ local function quota_lines(reading, room, now)
   local lines = {}
   for index, row in ipairs(reading.rows) do
     local label = inline and labels[index] or account_label(row)
-    local provider = fit_columns(label, inline and provider_cols or room - 1)
+    local beside = inline and widgets.len(label) <= provider_cols
+    local provider = fit_columns(label, beside and provider_cols or room - 1)
     local name = {
-      text = " " .. widgets.pad(provider, inline and provider_cols + 1 or 0),
+      text = " " .. widgets.pad(provider, beside and provider_cols + 1 or 0),
       style = { fg = theme.text, bold = true },
     }
-    local first = inline
-    if not inline then
+    local first = beside
+    if not beside then
       lines[#lines + 1] = { name }
     end
     local note = row.status ~= "fresh" and row.status or row.note
@@ -984,22 +1016,44 @@ local function panel(rows, above, below, width)
   return frame
 end
 
-local function card_row(node, at)
-  if node.axis then
-    local spans = {}
-    for _, child in ipairs(node.children) do
-      spans = joined(spans, card_row(child, at), { { text = " " } })
-    end
-    return spans
-  end
+local function card_line(node, at, width, height)
+  local style = node.frame.border_style
   if at == 1 then
-    return node.frame.title
+    local title = node.frame.title
+    local right = (node.frame.overlay or {}).top_right or {}
+    local rule = string.rep("─", math.max(0, width - 2 - cols(title) - cols(right)))
+    return joined(
+      { { text = "╭", style = style } },
+      title,
+      { { text = rule, style = style } },
+      right,
+      { { text = "╮", style = style } }
+    )
+  end
+  if at == height then
+    return { { text = "╰" .. string.rep("─", math.max(0, width - 2)) .. "╯", style = style } }
   end
   local inner = node.children[at - 1]
-  return inner and inner.text[1] or {}
+  local spans = inner and inner.text[1] or {}
+  return joined(
+    { { text = "│", style = style } },
+    spans,
+    { { text = string.rep(" ", math.max(0, width - 2 - cols(spans))) .. "│", style = style } }
+  )
 end
 
-local function crop(row, from, to)
+local function card_row(node, at, width)
+  if not node.axis then
+    return card_line(node, at, width, node.len)
+  end
+  local spans = {}
+  for _, child in ipairs(node.children) do
+    spans = joined(spans, card_line(child, at, child.len, node.len))
+  end
+  return spans
+end
+
+local function crop(row, from, to, width)
   local keep = to - from + 1
   if row.type == "text" and type(row.text) == "table" then
     local lines = {}
@@ -1011,7 +1065,7 @@ local function crop(row, from, to)
   if row.axis or from > 1 or keep <= CARD_BORDERS then
     local lines = {}
     for at = from, to do
-      lines[#lines + 1] = card_row(row, at)
+      lines[#lines + 1] = card_row(row, at, width)
     end
     return { type = "text", len = keep, text = lines }
   end
@@ -1052,7 +1106,7 @@ local function body(width)
       line(
         clip(
           { { text = " no session selected", style = { fg = theme.muted } } },
-          inner_width(width)
+          inner_width(width) - RIGHT_MARGIN
         )
       )
     )
@@ -1153,7 +1207,8 @@ return {
       if length > 0 and at + length > offset and at < offset + height then
         local from = math.max(1, offset - at + 1)
         local to = math.min(length, offset + height - at)
-        visible[#visible + 1] = (from == 1 and to == length) and row or crop(row, from, to)
+        visible[#visible + 1] = (from == 1 and to == length) and row
+          or crop(row, from, to, inner_width(width))
       end
       at = at + length
     end

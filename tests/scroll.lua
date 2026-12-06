@@ -170,7 +170,8 @@ local function frame(pane, width, height)
 end
 
 local function unframed(line)
-  return (line:gsub("^%[(.*)%]$", "%1"))
+  line = line:gsub("^%[(.*)%]$", "%1"):gsub("[╭╮╰╯│]", " "):gsub("─+", " ")
+  return (line:match("^%s*(.-)%s*$"))
 end
 
 local function sweep(pane, width, height, down, up, label)
@@ -207,7 +208,10 @@ local function sweep(pane, width, height, down, up, label)
     up()
   end
   local top = frame(pane, width, height)
-  assert(unframed(top[1]) == unframed(all[1]), label .. " never returned to the first component")
+  assert(
+    unframed(top[1]):find(unframed(all[1]), 1, true) == 1,
+    label .. " never returned to the first component"
+  )
   return all
 end
 

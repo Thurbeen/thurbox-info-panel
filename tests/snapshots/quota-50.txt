@@ -1,8 +1,8 @@
  QUOTA | 3m ago 
- claude      session  ▰▰▰▰▰▰▰▰▰▱▱  80% 3h
-             wk       ▰▰▰▰▰▰▰▱▱▱▱  60% 1d 5h
-             Opus wk  ▰▰▰▰▰▰▰▰▰▰▱  90% 5d 21h
- codex       session  ▰▰▰▰▱▱▱▱▱▱▱  33% <1m
-             wk       ▰▰▰▰▰▱▱▱▱▱▱  45%
+ claude      session  ▰▰▰▰▰▰▰▰▱▱  80% 3h
+             wk       ▰▰▰▰▰▰▱▱▱▱  60% 1d 5h
+             Opus wk  ▰▰▰▰▰▰▰▰▰▱  90% 5d 21h
+ codex       session  ▰▰▰▱▱▱▱▱▱▱  33% <1m
+             wk       ▰▰▰▰▰▱▱▱▱▱  45%
  copilot     auth needed
- antigravity Gem wkly ▰▰▰▰▰▰▰▰▱▱▱  75% 5d
+ antigravity Gem wkly ▰▰▰▰▰▰▰▰▱▱  75% 5d
