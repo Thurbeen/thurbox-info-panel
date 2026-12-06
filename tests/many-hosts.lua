@@ -180,7 +180,10 @@ for _, width in ipairs({ 28, 44 }) do
   -- Compact: an offline host is its title and one reason line.
   for i, line in ipairs(lines) do
     if line:find("down-02", 1, true) then
-      assert(lines[i + 3]:find("unreachable-03", 1, true), "offline host took more than two lines")
+      assert(
+        lines[i + 3]:find("unreachable-03", 1, true),
+        "offline host took more than its title, a reason and a spacer"
+      )
     end
   end
   assert(body:find("80%", 1, true), "healthy hosts lost their gauges")

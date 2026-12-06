@@ -1,8 +1,8 @@
 # thurbox-info-panel
 
 Session, git, agent, account quota and system readouts beside the terminal in
-[Thurbox](https://github.com/Thurbeen/thurbox). Linux and native Windows use the
-same Lua pane and platform shell worker.
+[Thurbox](https://github.com/Thurbeen/thurbox). Linux, macOS and native Windows
+use the same Lua pane and platform shell worker.
 
 ![The info panel beside the session tree in thurbox 3.38, Doom theme: the selection steps through three sessions and the panel follows with each session's state, agent, place, repository and diff under one header, then the quota block; F2 hides the panel and shows it again](https://github.com/Thurbeen/thurbox-info-panel/releases/download/v0.3.0/demo.gif)
 
@@ -62,6 +62,10 @@ the panel stops repeating what the modeline row already shows:
 The place's full name (`this machine (mux)`), activity, signal and every quota
 block stay too: the modeline shows none of them. Remove the modeline and the
 panel shows everything again.
+
+On a narrow terminal the modeline drops whole facts, machine load and cost
+first. The panel does not know what the modeline dropped, so those facts are
+then on neither. Widen the terminal, or remove the modeline, to see them.
 
 ## Install
 
