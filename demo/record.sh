@@ -100,6 +100,11 @@ taken = int(re.search(r"^@@at (\d+)$", recorded, re.M).group(1))
 shift = int(time.time()) - taken
 answer = re.sub(r"^@@at \d+$", f"@@at {taken + shift}", recorded, flags=re.M)
 answer = re.sub(r'"reset_at":(\d+)', lambda m: f'"reset_at":{int(m.group(1)) + shift}', answer)
+from datetime import datetime, timedelta
+def later(m):
+    stamp = datetime.fromisoformat(m.group(2).replace("Z", "+00:00")) + timedelta(seconds=shift)
+    return f'"{m.group(1)}":"{stamp.strftime("%Y-%m-%dT%H:%M:%SZ")}"'
+answer = re.sub(r'"(resets_at|resetTime|quota_reset_date_utc)":"([^"]+)"', later, answer)
 source = open(pane).read()
 source = "local run = function() end\n" + source.replace(
     "local answer = (thurbox.runs or {}).quota",
