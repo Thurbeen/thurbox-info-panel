@@ -62,7 +62,8 @@ From top to bottom:
   session is doing or waiting on.
 - **Agent tiles**, when the agent reports statusline metrics: `ctx` (context
   used, a gauge and the window size), `cost` (cost and time) and `tokens` (in
-  and out, and the lines the agent changed).
+  and out, and the lines the agent changed). Below about 29 columns they stack
+  in one card titled `agent`.
 - **QUOTA card.** One line per window: provider, window, gauge, percentage left
   and time to reset. The border names the lowest window at 40% or less, as in
   `low codex 25%`. See [Account quotas](#account-quotas).
@@ -75,7 +76,8 @@ From top to bottom:
 
 Context, CPU and memory gauges turn to the warning colour at 70% and to the
 danger colour at 90%, like the modeline's. Quota gauges colour what is left:
-good above 40%, warning down to 15%, danger below. Absent metrics are left out.
+good above 40%, warning down to 15%, danger below. Absent metrics are left out;
+a token count the agent did not report reads `-`.
 
 Wider columns show longer labels and whole reset times (`1d 5h`). Below about 34
 columns each provider sits on its own line above its windows. Every width is
@@ -178,23 +180,6 @@ answer shows **loading**.
 | Alibaba | the `bl` CLI's own login | `bl usage token-plan --output json` |
 | Higgsfield | the `higgsfield` CLI's own login | `higgsfield account status --json` and `account transactions --json --size 100` |
 | Muse | `providers.meta.access_token` in `${XDG_CONFIG_HOME:-~/.config}/muse/auth.json`, then `META_API_KEY` | `api.meta.ai/muse-code/key`, at most once per 300 seconds |
-
-Pi's store is `${PI_CODING_AGENT_DIR:-~/.pi/agent}/auth.json`. A key that starts
-with `!` or holds `$` is a command or a variable for Pi to expand, so the panel
-skips it. A balance with no window (DeepSeek, a MiniMax balance key, Command
-Code's credits, an OpenRouter key with no spend cap) shows beside the provider's
-name, as in `deepseek  12.34 USD left`.
-
-Alibaba and Higgsfield have no credential the panel can see: their CLI is the
-account, so without `bl` or `higgsfield` on `PATH` the provider is left out.
-Higgsfield's credits show as a percentage only when the transaction page holds
-one subscription grant and the balance matches it minus the spending since;
-otherwise the row shows the balance, as in `higgsfield  150.5 credits`.
-
-Muse's endpoint mints a model API key with every answer. The probe rebuilds the
-answer from its usage numbers alone, so the key never leaves the script, and
-keeps that rebuilt answer in `${XDG_CACHE_HOME:-~/.cache}/thurbox-info-panel/muse`
-for 300 seconds. A refresh inside that time replays it without a request.
 
 Pi's store is `${PI_CODING_AGENT_DIR:-~/.pi/agent}/auth.json`. A key that starts
 with `!` or holds `$` is a command or a variable for Pi to expand, so the panel
@@ -355,7 +340,7 @@ change the live interface.
   quota window, that everything fits a 38x61 column, the F2 hint, the palette
   actions and what steps aside for the modeline.
 - `tests/scroll.lua` checks that the wheel and palette paging reach every line
-  at 28 to 44 columns and 3 to 14 rows, and that no frame overflows.
+  at 28, 36 and 44 columns and 3 to 14 rows, and that no frame overflows.
 - `tests/snapshots/` pins the QUOTA card at 50 and 30 columns
   (`lua tests/snapshot.lua .cache/check/ui --update` rewrites them), and
   `tests/format.lua` pins the duration format at its boundaries.
