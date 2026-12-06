@@ -133,6 +133,7 @@ end
 local failures = 0
 local function check(name, fn)
   local ok, err = pcall(fn)
+  run_forget = nil
   if not ok then
     failures = failures + 1
     print("FAIL " .. name .. ": " .. tostring(err))
@@ -295,7 +296,9 @@ check("account lanes read by name under their provider at 28-56 columns", functi
   end
 end)
 
-function inner_width_of(width)
+local LONG_ACCOUNT = "a-much-longer-account-name"
+
+local function inner_width_of(width)
   return math.max(1, width - 2)
 end
 
@@ -350,7 +353,7 @@ end
 
 local function cut_words(node, out, inside)
   local title = node.frame and node.frame.title and spans_text(node.frame.title)
-  if title and not inside and not title:find("◐", 1, true) then
+  if title and not inside and not title:find("fix-osc52", 1, true) then
     inside = true
     if title:find("…", 1, true) then
       out[#out + 1] = string.format("title %q is cut", title)
@@ -373,7 +376,6 @@ local function cut_words(node, out, inside)
 end
 
 local REMOTE = "build-box"
-LONG_ACCOUNT = "a-much-longer-account-name"
 local function layout_world(lean, accounts, remote)
   local world = snapshot(lean)
   if accounts then
@@ -421,16 +423,25 @@ check("agent tiles keep titles, numbers, the context size and both diff counts w
   local bad = {}
   for width = 19, 80 do
     for _, lean in ipairs({ false, true }) do
-      layout_world(lean, false, false)
-      local lines = flatten(
-        dofile("info_panel.lua").render({ width = width, height = 400 }),
-        {},
-        {}
-      )
-      local all = table.concat(lines, "\n")
-      for _, want in ipairs({ "285k↓ 12k↑", "+1234", "−567", "200k", "72%" }) do
-        if not all:find(want, 1, true) then
-          bad[#bad + 1] = string.format("w%d lean=%s lost %s", width, lean, want)
+      for _, two_tiles in ipairs({ false, true }) do
+        local world = layout_world(lean, false, false)
+        local wants = { "285k↓ 12k↑", "+1234", "−567", "200k", "72%" }
+        if two_tiles then
+          local agent = world.metrics.sessions.demo.agent
+          agent.input_tokens, agent.output_tokens, agent.duration_ms = nil, nil, 300000
+          wants = { "200k", "72%" }
+        end
+        local lines = flatten(
+          dofile("info_panel.lua").render({ width = width, height = 400 }),
+          {},
+          {}
+        )
+        local all = table.concat(lines, "\n")
+        for _, want in ipairs(wants) do
+          if not all:find(want, 1, true) then
+            bad[#bad + 1] =
+              string.format("w%d lean=%s two=%s lost %s", width, lean, two_tiles, want)
+          end
         end
       end
     end
@@ -549,6 +560,76 @@ check("a short panel scrolls without a card spilling out of its rows", function(
     end
   end
   assert(#bad == 0, #bad .. " faults, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 12)))
+end)
+
+local function row_cards(row)
+  if row.axis then
+    return row.children
+  end
+  return row.frame and { row } or {}
+end
+
+local function visible_rows(width, height, offset)
+  state = { info_scroll = offset }
+  local tree = dofile("info_panel.lua").render({ width = width, height = height })
+  return tree.children[1].children
+end
+
+local function first_line(row)
+  return spans_text(row and row.text and row.text[1] or {}), row and row.text and row.text[1]
+end
+
+check("a card cut by scrolling keeps its corners, bottom border and overlay", function()
+  local bad = {}
+  for _, width in ipairs({ 28, 38, 56 }) do
+    layout_world(false, true, true)
+    local start, total, full = 0, 0, visible_rows(width, 1000, 0)
+    for _, row in ipairs(full) do
+      total = total + (row.len or 0)
+    end
+    for _, row in ipairs(full) do
+      local cards = row_cards(row)
+      local reachable = start + (row.len or 0) - 1 <= total - (12 - 2)
+      if #cards > 0 and (row.len or 0) > 2 and reachable then
+        local bottom = first_line(visible_rows(width, 12, start + row.len - 1)[1])
+        if not bottom:find("^╰") or select(2, bottom:gsub("╯", "")) ~= #cards then
+          bad[#bad + 1] = string.format("w%d: last line of a cut card reads %q", width, bottom)
+        end
+        local top, spans = first_line(visible_rows(width, 3, start)[1])
+        if not top:find("^╭") or select(2, top:gsub("╮", "")) ~= #cards then
+          bad[#bad + 1] = string.format("w%d: first line of a cut card reads %q", width, top)
+        end
+        for _, card in ipairs(cards) do
+          local want = spans_text(card.frame.title)
+            .. spans_text((card.frame.overlay or {}).top_right)
+          for piece in want:gmatch("%S+") do
+            if not top:find(piece, 1, true) then
+              bad[#bad + 1] = string.format("w%d: %q lacks %q", width, top, piece)
+            end
+          end
+        end
+        if not (spans and spans[1] and spans[1].style) then
+          bad[#bad + 1] = string.format("w%d: a cut card border has no colour", width)
+        end
+      end
+      start = start + (row.len or 0)
+    end
+  end
+  state = {}
+  assert(#bad == 0, #bad .. " faults, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 8)))
+end)
+
+check("the provider column fits the names beside it, not one on its own line", function()
+  layout_world(false, true, false)
+  local lines = flatten(dofile("info_panel.lua").render({ width = 50, height = 400 }), {}, {})
+  for _, s in ipairs(lines) do
+    if s:find("^ claude ") and s:find("session", 1, true) then
+      local at = s:find("session", 1, true)
+      assert(at <= 1 + #"antigravity" + 2, "the provider column is too wide: " .. s)
+      return
+    end
+  end
+  error("no inline claude row at 50 columns")
 end)
 
 check("key hint on the bottom border", function()

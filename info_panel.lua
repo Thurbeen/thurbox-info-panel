@@ -621,15 +621,24 @@ local function tiles_card(tiles, width)
   return card("agent", theme.muted, lines)
 end
 
+local function tile_widths(count, width)
+  local room = inner_width(width)
+  local each = math.floor(room / count)
+  local widths = {}
+  for index = 1, count do
+    widths[index] = (index == count) and (room - each * (count - 1)) or each
+  end
+  return widths
+end
+
 local function tiles_row(tiles, width)
   if #tiles == 0 then
     return nil
   end
-  local room = inner_width(width)
-  local each = math.floor(room / #tiles)
+  local widths = tile_widths(#tiles, width)
   local children = {}
   for index, entry in ipairs(tiles) do
-    local cols = (index == #tiles) and (room - each * (#tiles - 1)) or each
+    local cols = widths[index]
     children[#children + 1] = tile(
       entry.label,
       entry.value,
@@ -641,8 +650,9 @@ local function tiles_row(tiles, width)
 end
 
 local function tiles_fit(tiles, width)
-  local room = math.floor(inner_width(width) / #tiles) - CARD_BORDERS - RIGHT_MARGIN
-  for _, entry in ipairs(tiles) do
+  local widths = tile_widths(#tiles, width)
+  for index, entry in ipairs(tiles) do
+    local room = widths[index] - CARD_BORDERS - RIGHT_MARGIN
     local detail = entry.detail and entry.detail(room - 1) or {}
     if
       widgets.len(entry.label) + 2 > room
@@ -670,7 +680,7 @@ local function agent_tiles(m, width, lean)
         local size = m.context_window and compact_tokens(m.context_window) or nil
         local cells = room - (size and widgets.len(size) + 1 or 0)
         local spans = bar(ratio, math.max(1, cells), tone)
-        if size and cells >= 1 then
+        if size then
           spans[#spans + 1] = { text = " " .. size, style = { fg = theme.muted } }
         end
         return spans
