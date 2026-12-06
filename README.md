@@ -58,8 +58,31 @@ the rows above (`▲ 3`) and below (`▼ 4`).
 
 ## Settings
 
-None. The panel reads quotas with the credentials each provider's own tool
-already saved.
+Both are in Settings (`Ctrl+,`) → `]` (Interface), under the info pane, and are
+kept in `~/.config/thurbox/ui.json` under `settings`.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `info.lean` | `false` | Leaves out what a status line already shows: the cpu and mem tiles, the cost tile (a time tile takes its place), the model, the main repository and the `+`/`−` diff numbers |
+| `info.accounts` | `""` | Extra credential homes, one QUOTA lane each (see below) |
+
+`info.accounts` holds entries separated by `;`, each
+`<provider>:<name>=<absolute home>`:
+
+```text
+claude:work=/home/me/.claude-work; codex:side=/home/me/.codex-side
+```
+
+The home is the directory the provider's own variable names:
+`CLAUDE_CONFIG_DIR` for `claude`, `CODEX_HOME` for `codex`. Only these two
+providers take extra homes. Each entry becomes a lane titled
+`<provider> · <name>`, after the provider's default lane. A home with no
+credential reads **logged out**. An entry is ignored when the provider is
+another one, the name is `default` or holds characters other than letters,
+digits, `.`, `_` and `-` (at most 32), or the home is not an absolute path of
+letters, digits and `/._+@-`. Extra homes are read on this machine only, never
+on remote hosts. With the setting empty, the panel reads only the default
+credentials.
 
 ### Account quotas
 
@@ -132,11 +155,35 @@ Then delete the `info` column from `layout.lua`.
 - `sh` and `curl` for quotas; `sqlite3` for Cursor; `bl` for Alibaba;
   `higgsfield` for Higgsfield; `ssh` for remote hosts.
 
+## Interface
+
+The panel knows no other mod. This is everything it reads and offers, for
+anyone wiring it to something else.
+
+Reads:
+
+| Input | Shape |
+| --- | --- |
+| Setting `info.lean` | boolean, default `false` |
+| Setting `info.accounts` | string, default `""`: `<provider>:<name>=<absolute home>` entries separated by `;`; `provider` is `claude` or `codex` |
+| `store.selected` | the selected session id, which the panel follows |
+| `thurbox.sessions`, `.metrics`, `.automations`, `.hosts`, `.fleets`, `.runs`, `.registry`, `.theme`, `.platform`, `.taken_at_ms` | thurbox's own snapshot |
+| Credential files and variables | the table under [Account quotas](#account-quotas), plus each `info.accounts` home's `.credentials.json` (claude) or `auth.json` (codex) |
+
+Offers:
+
+| Output | Shape |
+| --- | --- |
+| Actions | `info.toggle`, `info.quota.refresh`, `info.scroll.down`, `info.scroll.up`, all in the command palette |
+| Key | F2, global, runs `info.toggle` |
+| Pill | **info**, runs `info.toggle` |
+
+It writes no `store` key and exposes no file or CLI.
+
 ## Limits
 
-- With the [modeline](https://github.com/Thurbeen/thurbox-modeline) installed,
-  the panel leaves out what the modeline shows. On a narrow terminal, what the
-  modeline drops is then on neither.
+- `info.lean` does not know what a status line actually shows: on a narrow
+  terminal, a fact the status line dropped is then on neither.
 
 ## Develop
 
