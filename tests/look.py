@@ -58,7 +58,7 @@ def tight_borders(screen, width):
     faults = []
     for row in rows[top + 1:]:
         column = row[left:left + width]
-        for i in range(2, len(column) - 1):
+        for i in range(2, len(column)):
             if column[i] == '│' and column[i - 1] not in BORDERS:
                 faults.append(column)
                 break

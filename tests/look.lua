@@ -295,6 +295,10 @@ check("account lanes read by name under their provider at 28-56 columns", functi
   end
 end)
 
+function inner_width_of(width)
+  return math.max(1, width - 2)
+end
+
 local function layout_faults(node, room, out, where)
   if node.frame and node.frame.title then
     room = room - 2
@@ -303,6 +307,17 @@ local function layout_faults(node, room, out, where)
   if node.type == "text" and type(node.text) == "table" and where then
     for _, spans in ipairs(node.text) do
       local s = spans_text(spans)
+      if s:find("^[╭╰]") then
+        s = ""
+      elseif s:find("^│") then
+        for segment in s:gmatch("│([^│]+)") do
+          if segment:find("%S") and not segment:find("^ .* $") then
+            out[#out + 1] =
+              string.format("%s: drawn card line %q has a glyph on a border", where, s)
+          end
+        end
+        s = ""
+      end
       if s:find("%S") then
         if s:sub(1, 1) ~= " " then
           out[#out + 1] = string.format("%s: %q has no left margin", where, s)
@@ -335,13 +350,18 @@ end
 
 local function cut_words(node, out, inside)
   local title = node.frame and node.frame.title and spans_text(node.frame.title)
-  if title and (title:find("QUOTA", 1, true) or title:find("⇅", 1, true)) then
+  if title and not inside and not title:find("◐", 1, true) then
     inside = true
+    if title:find("…", 1, true) then
+      out[#out + 1] = string.format("title %q is cut", title)
+    end
   end
   if node.type == "text" and type(node.text) == "table" and inside then
     for _, spans in ipairs(node.text) do
-      local s = spans_text(spans)
-      if s:find("%w…") and not s:find("·", 1, true) then
+      local s = spans_text(spans):gsub("· [%w-]*…", function(cut)
+        return LONG_ACCOUNT:find(cut:sub(4, -4), 1, true) == 1 and "" or cut
+      end)
+      if s:find("…", 1, true) then
         out[#out + 1] = string.format("%q cuts a word", s)
       end
     end
@@ -353,6 +373,7 @@ local function cut_words(node, out, inside)
 end
 
 local REMOTE = "build-box"
+LONG_ACCOUNT = "a-much-longer-account-name"
 local function layout_world(lean, accounts, remote)
   local world = snapshot(lean)
   if accounts then
@@ -360,15 +381,80 @@ local function layout_world(lean, accounts, remote)
     world.runs.quota.stdout = SEVERAL
       .. "@@claude@work 200\n"
       .. claude
-      .. "\n@@claude@a-much-longer-account-name nologin\n:\n"
+      .. "\n@@claude@"
+      .. LONG_ACCOUNT
+      .. " nologin\n:\n"
   end
   if remote then
     world.hosts[#world.hosts + 1] = { name = REMOTE, detail = "ssh build@build-box", backend = "" }
     world.runs["quota.host:" .. REMOTE] =
       { state = "done", status = 0, ok = true, stdout = SEVERAL }
+    run_forget = function() end
+  else
+    run_forget = nil
   end
+  local agent = world.metrics.sessions.demo.agent
+  agent.input_tokens, agent.output_tokens = 285000, 12000
+  agent.lines_added, agent.lines_removed = 1234, 567
   return world
 end
+
+check("a remote host card shows its quota rows", function()
+  layout_world(false, false, true)
+  local lines, titles = flatten(
+    dofile("info_panel.lua").render({ width = 38, height = 400 }),
+    {},
+    {}
+  )
+  assert(has_title(titles, REMOTE:gsub("%p", "%%%0")), "no card for " .. REMOTE)
+  local sessions = 0
+  for _, s in ipairs(lines) do
+    if s:find("session", 1, true) and s:find("%%") then
+      sessions = sessions + 1
+    end
+  end
+  assert(sessions >= 4, "the remote card shows no quota rows: " .. sessions)
+  run_forget = nil
+end)
+
+check("agent tiles keep titles, numbers, the context size and both diff counts whole", function()
+  local bad = {}
+  for width = 19, 80 do
+    for _, lean in ipairs({ false, true }) do
+      layout_world(lean, false, false)
+      local lines = flatten(
+        dofile("info_panel.lua").render({ width = width, height = 400 }),
+        {},
+        {}
+      )
+      local all = table.concat(lines, "\n")
+      for _, want in ipairs({ "285k↓ 12k↑", "+1234", "−567", "200k", "72%" }) do
+        if not all:find(want, 1, true) then
+          bad[#bad + 1] = string.format("w%d lean=%s lost %s", width, lean, want)
+        end
+      end
+    end
+  end
+  assert(#bad == 0, #bad .. " losses, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 12)))
+end)
+
+check("the empty state keeps its margin", function()
+  for width = 22, 40 do
+    snapshot(false)
+    store = { selected = "none" }
+    local lines = flatten(dofile("info_panel.lua").render({ width = width, height = 400 }), {}, {})
+    local found
+    for _, s in ipairs(lines) do
+      if s:find("no session", 1, true) then
+        found = s
+      end
+    end
+    assert(
+      found and text.width(found) <= inner_width_of(width) - 1,
+      "w" .. width .. ": " .. tostring(found)
+    )
+  end
+end)
 
 check("every card keeps a blank column on each side at 19-80 columns", function()
   local bad = {}
@@ -389,14 +475,15 @@ check("every card keeps a blank column on each side at 19-80 columns", function(
   assert(#bad == 0, #bad .. " faults, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 12)))
 end)
 
-check("quota labels are shortened whole, never cut mid-word, at 28-80 columns", function()
+check("no label, title or number is cut mid-word at 28-80 columns", function()
   local bad = {}
   for width = 28, 80 do
-    for _, accounts in ipairs({ false, true }) do
-      layout_world(false, accounts, true)
+    for _, case in ipairs({ { false, false }, { false, true }, { true, true } }) do
+      local lean, accounts = case[1], case[2]
+      layout_world(lean, accounts, true)
       local tree = dofile("info_panel.lua").render({ width = width, height = 400 })
       for _, fault in ipairs(cut_words(tree, {})) do
-        bad[#bad + 1] = "w" .. width .. " " .. fault
+        bad[#bad + 1] = string.format("w%d lean=%s %s", width, lean, fault)
       end
     end
   end
@@ -431,6 +518,26 @@ check("a short panel scrolls without a card spilling out of its rows", function(
         for _, fault in ipairs(layout_faults(tree, width, {})) do
           bad[#bad + 1] =
             string.format("w%d h%d offset %d %s", width, height, state.info_scroll or 0, fault)
+        end
+        for _, row in ipairs(body.children or {}) do
+          local cropped = row.type == "text" and type(row.text) == "table" and row.text or {}
+          for _, spans in ipairs(cropped) do
+            local s = spans_text(spans)
+            if
+              s ~= ""
+              and not s:find("^ no session")
+              and text.width(s) ~= inner_width_of(width)
+            then
+              bad[#bad + 1] = string.format(
+                "w%d h%d offset %d: cropped card line %q is not %d wide",
+                width,
+                height,
+                state.info_scroll or 0,
+                s,
+                inner_width_of(width)
+              )
+            end
+          end
         end
         local before = state.info_scroll or 0
         pane.on_scroll({ up = false })
