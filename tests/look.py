@@ -37,9 +37,9 @@ def tmux(env, socket, *args, check=True):
                           text=True, capture_output=True).stdout
 
 
-def screen_once(root, ui, ready):
+def screen_once(root, ui, ready, name):
     env = launch(root, ui)
-    socket = str(root/'look.sock')
+    socket = str(root/f'{name}.sock')
     try:
         tmux(env, socket, 'new-session', '-d', '-s', 'look', '-x', '160', '-y', '50', 'thurbox')
         screen = ''
@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='info-look-', dir=cache) as scratch:
     ui = root/'ui'
     shutil.copytree(source/'ui', ui)
 
-    screen, actions = screen_once(root, ui, lambda s: 'SYSTEM' in s and 'QUOTA' in s)
+    screen, actions = screen_once(root, ui, lambda s: 'SYSTEM' in s and 'QUOTA' in s, 'alone')
     assert re.search(r'SYSTEM ─+', screen), 'section header carries a rule\n' + screen
     assert re.search(r'QUOTA LEFT', screen), 'quota header\n' + screen
     assert re.search(r'│  cpu +\S', screen), 'lowercase cpu label\n' + screen
@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix='info-look-', dir=cache) as scratch:
     assert 'show or hide the info panel' in actions, actions
 
     (ui/'mods'/'88_modeline.lua').write_text(MODELINE_STUB)
-    screen, _ = screen_once(root, ui, lambda s: 'MODELINE-STUB' in s and 'QUOTA' in s)
+    screen, _ = screen_once(root, ui, lambda s: 'MODELINE-STUB' in s and 'QUOTA' in s, 'beside-modeline')
     assert 'MODELINE-STUB' in screen, screen
     assert 'QUOTA LEFT' in screen, 'quota stays beside a modeline\n' + screen
     assert 'SYSTEM' not in screen, 'the modeline shows machine load\n' + screen
