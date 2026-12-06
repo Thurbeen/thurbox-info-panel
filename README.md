@@ -403,7 +403,7 @@ shows the mock-data visual path; live provider access requires your own grant.
 For remote hosts, run Thurbox 2.66.0 or later (see
 [Remote host quotas](#remote-host-quotas)) with one or more `hosts.toml` hosts
 where you are logged in to a provider, and use the refresh palette command with no session
-open: each host should get its own **Quota left · remote · <host>** block with
+open: each host should get its own **QUOTA LEFT · <host>** block with
 its own readings, beside the local block. An unreachable host should say
 **offline** and why, while the others still show gauges. With four or more
 hosts, scroll down: the fourth host's block is there too. Remove a host from
