@@ -75,8 +75,9 @@ claude:work=/home/me/.claude-work; codex:side=/home/me/.codex-side
 
 The home is the directory the provider's own variable names:
 `CLAUDE_CONFIG_DIR` for `claude`, `CODEX_HOME` for `codex`. Only these two
-providers take extra homes. Each entry becomes a lane titled
-`<provider> · <name>`, after the provider's default lane. A home with no
+providers take extra homes. Each entry becomes a lane right after the
+provider's default lane, labelled `· <name>`, or `<provider> · <name>` below
+about 34 columns and when the default has no credential. A home with no
 credential reads **logged out**. An entry is ignored when the provider is
 another one, the name is `default` or holds characters other than letters,
 digits, `.`, `_` and `-` (at most 32), or the home is not an absolute path of
