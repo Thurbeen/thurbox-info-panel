@@ -133,7 +133,7 @@ end
 local failures = 0
 local function check(name, fn)
   local ok, err = pcall(fn)
-  run_forget = nil
+  run_forget, state = nil, {}
   if not ok then
     failures = failures + 1
     print("FAIL " .. name .. ": " .. tostring(err))
