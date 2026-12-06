@@ -11,14 +11,11 @@ local widgets = require("lib.widgets")
 local NAME = "info"
 local MODELINE = "modeline"
 
-local LABEL = 10
-local INDENT = "  "
 local BORDERS = 2
-local COMPACT_VALUE_MIN = 22
 local AUTOMATION_ROWS = 5
-local RESET_GLYPH = "↻"
 local RULE_TINT = 0.35
 local HINT_MARGIN = 2
+local CENTS_SHOWN_FROM = 0.1
 local BUSY_RATIO = 0.7
 local FULL_RATIO = 0.9
 
@@ -28,21 +25,6 @@ local HINTS = {
 
 local function inner_width(width)
   return math.max(1, (width or 0) - BORDERS)
-end
-
-local function compact(width)
-  return inner_width(width) - #INDENT - LABEL < COMPACT_VALUE_MIN
-end
-
-local function shape(label, width)
-  local prefix
-  if compact(width) then
-    prefix = (label == "") and (INDENT .. " ") or (INDENT .. label .. " ")
-  else
-    prefix = INDENT .. widgets.pad(label, LABEL)
-  end
-  local used = widgets.len(prefix)
-  return prefix, string.rep(" ", used), math.max(1, inner_width(width) - used)
 end
 
 local function modeline_shown()
@@ -71,13 +53,8 @@ local function format_bytes(bytes)
   return string.format("%.1f %s", value, unit)
 end
 
-local function format_bytes_pair(used, total)
-  local total_value, divisor, unit = human_bytes(total)
-  return string.format("%.1f/%.1f %s", used / divisor, total_value, unit)
-end
-
 local function format_cost(usd)
-  if usd >= 1 then
+  if usd >= CENTS_SHOWN_FROM then
     return string.format("$%.2f", usd)
   end
   return string.format("$%.4f", usd)
@@ -90,15 +67,6 @@ local function format_duration(ms)
     return string.format("%ds", math.floor(ms / 1000))
   end
   return format.duration(ms / 1000)
-end
-
-local function format_tokens(count)
-  if count >= 1000000 then
-    return string.format("%.1fM", count / 1000000)
-  elseif count >= 1000 then
-    return string.format("%.1fk", count / 1000)
-  end
-  return string.format("%d", count)
 end
 
 local function chunks(word, width)
@@ -164,20 +132,6 @@ local function fit_columns(text, room)
   end
   return (chunks(text, math.max(1, room - 1))[1] or "") .. "…"
 end
-
-local function field(label, value, style, width)
-  local prefix, cont, room = shape(label, width)
-  local lines = wrap_text(tostring(value), room)
-  local out = {}
-  for index = 1, #lines do
-    out[index] = {
-      { text = (index == 1) and prefix or cont, style = { fg = theme.muted } },
-      { text = lines[index], style = style },
-    }
-  end
-  return { type = "text", len = #out, text = out }
-end
-
 local function clip(spans, room)
   local out = {}
   local used = 0
@@ -200,33 +154,6 @@ local function clip(spans, room)
   return out
 end
 
-local function field_more(label, value, style, width)
-  local _, cont, room = shape(label, width)
-  local lines = wrap_text(tostring(value), room)
-  local out = {}
-  for index = 1, #lines do
-    out[index] = { { text = cont }, { text = lines[index], style = style } }
-  end
-  return { type = "text", len = #out, text = out }
-end
-
-local function spans_field(label, spans, width)
-  local prefix, _, room = shape(label, width)
-  local line = { { text = prefix, style = { fg = theme.muted } } }
-  for _, span in ipairs(clip(spans, room)) do
-    line[#line + 1] = span
-  end
-  return { type = "text", len = 1, text = { line } }
-end
-
-local function plain_row(spans, width)
-  local line = { { text = INDENT } }
-  for _, span in ipairs(clip(spans, inner_width(width) - #INDENT)) do
-    line[#line + 1] = span
-  end
-  return { type = "text", len = 1, text = { line } }
-end
-
 local function blank()
   return { type = "text", len = 1, text = "" }
 end
@@ -235,45 +162,6 @@ local function rule_colour(colour)
   return theme.tint(colour, RULE_TINT) or theme.muted
 end
 
-local function section(rows, titles, width, note, colour)
-  local inner = inner_width(width)
-  titles = type(titles) == "table" and titles or { titles }
-  colour = colour or theme.accent
-  local room = inner - #INDENT - 1
-  if note and room - widgets.len(note) - 2 >= widgets.len(titles[#titles]) then
-    room = room - widgets.len(note) - 2
-  else
-    note = nil
-  end
-  local title = fit_columns(titles[#titles], math.max(1, room))
-  for _, candidate in ipairs(titles) do
-    if widgets.len(candidate) <= room then
-      title = candidate
-      break
-    end
-  end
-  local head = INDENT .. title .. " "
-  local tail = note and (" " .. note) or ""
-  local rule = math.max(0, inner - widgets.len(head) - widgets.len(tail))
-  local line = {
-    { text = head, style = { fg = colour, bold = true } },
-    { text = string.rep("─", rule), style = { fg = rule_colour(colour) } },
-  }
-  if note then
-    line[#line + 1] = { text = tail, style = { fg = theme.warn } }
-  end
-  if #rows > 0 then
-    rows[#rows + 1] = blank()
-  end
-  rows[#rows + 1] = { type = "text", len = 1, text = { line } }
-end
-
-local BAR_FULL, BAR_EMPTY = "━", "─"
-local PCT = 6
-local GAP = 2
-local MAX_BAR = 24
-local USEFUL_BAR = 8
-
 local function pressure(ratio)
   if ratio >= FULL_RATIO then
     return theme.bad
@@ -281,57 +169,6 @@ local function pressure(ratio)
     return theme.warn
   end
   return theme.ok
-end
-
-local function group_bar(labels, details, width)
-  local label_width = LABEL
-  if compact(width) then
-    local longest_label = 0
-    for _, label in ipairs(labels) do
-      longest_label = math.max(longest_label, widgets.len(label))
-    end
-    label_width = math.max(1, math.min(LABEL, longest_label + 1))
-  end
-
-  local longest = 0
-  for _, detail in ipairs(details) do
-    if detail ~= "" then
-      longest = math.max(longest, GAP + widgets.len(detail))
-    end
-  end
-  local room = inner_width(width) - #INDENT - label_width - PCT
-  local bars_only = math.max(0, math.min(room, MAX_BAR))
-
-  if longest == 0 or room < longest then
-    return bars_only, false, label_width
-  end
-  if room - longest < USEFUL_BAR then
-    return 0, true, label_width
-  end
-  return math.min(room - longest, MAX_BAR), true, label_width
-end
-
-local function meter(label, ratio, detail, bar, label_width)
-  ratio = math.max(0, math.min(ratio or 0, 1))
-  bar = bar or 0
-  local tone = pressure(ratio)
-  local spans = {
-    { text = INDENT .. widgets.pad(label, label_width or LABEL), style = { fg = theme.muted } },
-  }
-  if bar > 0 then
-    local filled = math.floor(ratio * bar + 0.5)
-    spans[#spans + 1] = { text = string.rep(BAR_FULL, filled), style = { fg = tone } }
-    spans[#spans + 1] =
-      { text = string.rep(BAR_EMPTY, bar - filled), style = { fg = rule_colour(theme.muted) } }
-  end
-  spans[#spans + 1] = {
-    text = string.format(" %3d%%", math.floor(ratio * 100 + 0.5)),
-    style = { fg = ratio >= BUSY_RATIO and tone or theme.text, bold = true },
-  }
-  if detail then
-    spans[#spans + 1] = { text = string.rep(" ", GAP) .. detail, style = { fg = theme.muted } }
-  end
-  return { type = "text", len = 1, text = { spans } }
 end
 
 local function places_of(fleet_name)
@@ -360,63 +197,12 @@ local function place_detail(session)
   return row and row.detail or session.place
 end
 
-local function push_session(rows, session, parent_name, width)
-  local status = session.status or "idle"
-  local spec = theme.status(status)
-  local name = session.name or ""
-  section(
-    rows,
-    { spec.glyph .. " " .. name .. " · " .. status, spec.glyph .. " " .. name },
-    width,
-    nil,
-    spec.color
-  )
-
-  rows[#rows + 1] = field("agent", session.agent or "", { fg = theme.accent, bold = true }, width)
-  if parent_name then
-    rows[#rows + 1] = field("parent", parent_name, { fg = theme.secondary }, width)
-  end
-  if session.host then
-    rows[#rows + 1] = field("host", "⇅ " .. session.host, { fg = theme.accent }, width)
-  end
-  if session.place then
-    rows[#rows + 1] = field("place", place_detail(session), { fg = theme.secondary }, width)
-  end
-  if session.attach_error then
-    rows[#rows + 1] = field("detached", session.attach_error, { fg = theme.bad }, width)
-  end
-  if session.activity then
-    rows[#rows + 1] = field("activity", session.activity, { fg = theme.secondary }, width)
-  end
-  if session.notification then
-    local style = (status == "blocked") and { fg = spec.color } or { fg = theme.muted }
-    rows[#rows + 1] = field("signal", session.notification, style, width)
-  end
-end
-
 local function primary_repo(session)
   local repo, branch = session.repo, session.branch
   if repo and branch then
     return repo .. "/" .. branch
   end
   return repo or branch
-end
-
-local function push_repos(rows, session, width, beside_modeline)
-  local extra = {}
-  if not beside_modeline then
-    extra[1] = primary_repo(session)
-  end
-  for index = 2, #(session.repos or {}) do
-    extra[#extra + 1] = session.repos[index]
-  end
-  for index, repo in ipairs(extra) do
-    local row = index == 1 and field or field_more
-    rows[#rows + 1] = row("repo", repo, { fg = theme.branch }, width)
-  end
-  if session.base_branch and session.base_branch ~= session.branch then
-    rows[#rows + 1] = field("base", session.base_branch, { fg = theme.muted }, width)
-  end
 end
 
 local function untracked_spans(git)
@@ -441,126 +227,6 @@ local function diff_spans(added, removed)
       style = { fg = theme.role("diff_removed") or theme.bad },
     },
   }
-end
-
-local function push_git(rows, git, width, beside_modeline)
-  if beside_modeline then
-    local spans = untracked_spans(git)
-    if #spans > 0 then
-      rows[#rows + 1] = spans_field("diff", spans, width)
-    end
-    return
-  end
-  if git.files > 0 or git.dirty then
-    local spans = diff_spans(git.insertions, git.deletions)
-    local files = (git.files == 1) and "1 file" or string.format("%d files", git.files)
-    spans[#spans + 1] = { text = "  " .. files, style = { fg = theme.text } }
-    for _, span in ipairs(untracked_spans(git)) do
-      span.text = "  " .. span.text:gsub("^%s+", "")
-      spans[#spans + 1] = span
-    end
-    rows[#rows + 1] = spans_field("diff", spans, width)
-  end
-  if git.ahead > 0 or git.behind > 0 then
-    rows[#rows + 1] = spans_field("sync", {
-      { text = string.format("↑%d", git.ahead), style = { fg = theme.info } },
-      { text = " " },
-      { text = string.format("↓%d", git.behind), style = { fg = theme.warn } },
-    }, width)
-  end
-end
-
-local function push_session_resources(rows, m, width)
-  local cpu = m.cpu_percent or 0
-  local memory = m.memory_bytes or 0
-  if cpu <= 0 and memory <= 0 then
-    return
-  end
-
-  local percent = string.format("%.0f%%", cpu)
-  local spans = { { text = percent, style = { fg = theme.text } } }
-  if cpu > 100 then
-    local hint = string.format("  %.1f cores", cpu / 100)
-    local _, _, room = shape("cpu", width)
-    if widgets.len(percent) + widgets.len(hint) <= room then
-      spans[#spans + 1] = { text = hint, style = { fg = theme.muted } }
-    end
-  end
-  rows[#rows + 1] = spans_field("cpu", spans, width)
-  rows[#rows + 1] = field("mem", format_bytes(memory), { fg = theme.text }, width)
-end
-
-local function agent_heading(m, beside_modeline)
-  local model = not beside_modeline and m.model or nil
-  local version = m.cli_version
-  local titles = {}
-  if model and version then
-    titles[#titles + 1] = string.format("AGENT · %s v%s", model, version)
-  end
-  if model then
-    titles[#titles + 1] = string.format("AGENT · %s", model)
-  elseif version then
-    titles[#titles + 1] = string.format("AGENT · v%s", version)
-  end
-  titles[#titles + 1] = "AGENT"
-  return titles
-end
-
-local function push_agent(rows, m, width, beside_modeline)
-  section(rows, agent_heading(m, beside_modeline), width)
-
-  if m.cost_usd and m.cost_usd > 0 and not beside_modeline then
-    rows[#rows + 1] = field("cost", format_cost(m.cost_usd), { fg = theme.accent }, width)
-  end
-
-  if m.duration_ms then
-    local spans = { { text = format_duration(m.duration_ms), style = { fg = theme.text } } }
-    if m.api_duration_ms and m.api_duration_ms > 0 then
-      spans[#spans + 1] = {
-        text = string.format("  api %s", format_duration(m.api_duration_ms)),
-        style = { fg = theme.muted },
-      }
-    end
-    rows[#rows + 1] = spans_field("time", spans, width)
-  end
-
-  if m.input_tokens or m.output_tokens then
-    local function shown(value)
-      return value and format_tokens(value) or "-"
-    end
-    rows[#rows + 1] = field(
-      "tokens",
-      string.format("%s in / %s out", shown(m.input_tokens), shown(m.output_tokens)),
-      { fg = theme.text },
-      width
-    )
-  end
-
-  if m.context_used_percent then
-    local detail = nil
-    if m.context_window then
-      local consumed = math.floor(m.context_window * m.context_used_percent / 100 + 0.5)
-      detail = string.format("%s/%s", format_tokens(consumed), format_tokens(m.context_window))
-    end
-    local bar, keep, label_width = group_bar({ "ctx" }, { detail or "" }, width)
-    rows[#rows + 1] =
-      meter("ctx", m.context_used_percent / 100, keep and detail or nil, bar, label_width)
-  end
-
-  if m.lines_added or m.lines_removed then
-    rows[#rows + 1] =
-      spans_field("lines", diff_spans(m.lines_added or 0, m.lines_removed or 0), width)
-  end
-
-  local read, created = m.cache_read_tokens or 0, m.cache_creation_tokens or 0
-  if read > 0 or created > 0 then
-    rows[#rows + 1] = field(
-      "cache",
-      string.format("%s read / %s created", format_tokens(read), format_tokens(created)),
-      { fg = theme.text },
-      width
-    )
-  end
 end
 
 local parsed_stdout, parsed_stderr, parsed_key, parsed_at, parsed
@@ -658,22 +324,8 @@ local function quota_reading()
   return parsed
 end
 
-local function quota_field(value, style, width)
-  local lines = {}
-  for _, line in ipairs(wrap_text(value, math.max(1, inner_width(width) - #INDENT))) do
-    lines[#lines + 1] = { { text = INDENT .. line, style = style } }
-  end
-  return { type = "text", len = #lines, text = lines }
-end
-
 local QUOTA_RESERVE = 15
 local QUOTA_WARN = 40
-local QUOTA_LABEL_MAX = 16
-local QUOTA_BAR_MIN = 8
-local QUOTA_BAR_MAX = 24
-local QUOTA_NUMBER = 4
-local QUOTA_SUB = INDENT .. "  "
-local QUOTA_RESET = 4 + format.WIDEST
 
 local function quota_tone(remaining)
   if remaining <= QUOTA_RESERVE then
@@ -684,209 +336,11 @@ local function quota_tone(remaining)
   return theme.ok
 end
 
-local function gauge_spans(spans, remaining, cells)
-  local filled = math.max(0, math.min(cells, math.floor(remaining / 100 * cells + 0.5)))
-  local tone = quota_tone(remaining)
-  spans[#spans + 1] = { text = string.rep(BAR_FULL, filled), style = { fg = tone } }
-  spans[#spans + 1] =
-    { text = string.rep(BAR_EMPTY, cells - filled), style = { fg = rule_colour(theme.muted) } }
-  spans[#spans + 1] = {
-    text = string.format(" %3d%%", math.floor(remaining + 0.5)),
-    style = { fg = tone, bold = true },
-  }
-end
-
 local function account_label(row)
   if row.account == "default" then
     return row.provider
   end
   return row.provider .. " · " .. row.account
-end
-
-local function reset_text(window, now)
-  if window.resets_at and now > 0 then
-    return RESET_GLYPH .. " " .. format.duration(window.resets_at - now)
-  elseif window.reset then
-    return RESET_GLYPH .. " " .. window.reset
-  end
-  return nil
-end
-
-local function with_note(spans, note, style, edge)
-  local used = 0
-  for _, span in ipairs(spans) do
-    used = used + widgets.len(span.text)
-  end
-  if note and edge - used - widgets.len(note) >= 1 then
-    spans[#spans + 1] =
-      { text = string.rep(" ", edge - used - widgets.len(note)) .. note, style = style }
-  end
-  return { type = "text", len = 1, text = { spans } }
-end
-
-local function push_quota(rows, width, reading, titles, state)
-  reading = reading or quota_reading()
-  local now = math.floor((thurbox.taken_at_ms or 0) / 1000)
-  local age
-  if reading.generated_at and now - reading.generated_at > 90 then
-    age = format.duration(now - reading.generated_at) .. " ago"
-  end
-  section(rows, titles or { "QUOTA LEFT · LOCAL", "QUOTA LEFT", "QUOTA" }, width, state or age)
-  if state and reading.status ~= "ready" then
-    local why = reading.reason
-    if why then
-      local room = math.max(1, inner_width(width) - #INDENT)
-      rows[#rows + 1] = plain_row(
-        { { text = widgets.truncate((why:gsub("%c", " ")), room), style = { fg = theme.muted } } },
-        width
-      )
-    end
-    return
-  end
-  if reading.status ~= "ready" then
-    local messages = {
-      untrusted = "trust run in Interface settings",
-      loading = "loading",
-      unavailable = "unavailable",
-    }
-    local message = messages[reading.status] or "unavailable"
-    if reading.reason then
-      message = message .. " · " .. reading.reason
-    end
-    rows[#rows + 1] = quota_field(message, { fg = theme.muted }, width)
-    return
-  end
-  if #reading.rows == 0 then
-    rows[#rows + 1] = quota_field("no configured providers", { fg = theme.muted }, width)
-    return
-  end
-
-  local inner = inner_width(width)
-  local label_width = 1
-  for _, row in ipairs(reading.rows) do
-    for _, window in ipairs(row.status == "fresh" and row.windows or {}) do
-      label_width = math.max(label_width, widgets.len(window.label))
-    end
-  end
-  label_width = math.min(label_width, QUOTA_LABEL_MAX)
-  local bar = inner - #QUOTA_SUB - label_width - 1 - QUOTA_NUMBER - 1 - QUOTA_RESET
-  local one_line = bar >= QUOTA_BAR_MIN
-  if not one_line then
-    bar = inner - #QUOTA_SUB - 1 - QUOTA_NUMBER
-  end
-  bar = math.max(1, math.min(bar, QUOTA_BAR_MAX))
-  local gauge_at = #QUOTA_SUB + (one_line and label_width + 1 or 0)
-  local number_end = gauge_at + bar + 1 + QUOTA_NUMBER
-  local edge = one_line and number_end + QUOTA_RESET or number_end
-
-  for _, row in ipairs(reading.rows) do
-    local note = row.status ~= "fresh" and row.status or row.note
-    local name = widgets.truncate(account_label(row), math.max(1, inner - #INDENT))
-    local note_style = { fg = row.status == "fresh" and theme.muted or theme.warn }
-    local name_line = { { text = INDENT .. name, style = { fg = theme.text, bold = true } } }
-    if note and #INDENT + widgets.len(name) + 1 + widgets.len(note) > math.min(edge, inner) then
-      rows[#rows + 1] = with_note(name_line, nil, nil, inner)
-      name_line = { { text = QUOTA_SUB } }
-      note = widgets.truncate(note, math.max(1, inner - #QUOTA_SUB))
-      name_line[2] = { text = note, style = note_style }
-      note = nil
-    end
-    rows[#rows + 1] = with_note(name_line, note, note_style, math.min(edge, inner))
-
-    for _, window in ipairs(row.status == "fresh" and row.windows or {}) do
-      local label_style = window.binding and { fg = theme.accent, bold = true }
-        or { fg = theme.muted }
-      local reset = window.remaining and reset_text(window, now)
-      local gauge = { { text = QUOTA_SUB } }
-      if one_line then
-        gauge[2] = {
-          text = widgets.pad(widgets.truncate(window.label, label_width), label_width) .. " ",
-          style = label_style,
-        }
-      else
-        local head = { { text = QUOTA_SUB } }
-        if reset then
-          local left = edge - #QUOTA_SUB - widgets.len(window.label) - 1
-          reset = widgets.truncate(reset, math.max(QUOTA_RESET - 2, left))
-        end
-        local room = math.max(1, edge - #QUOTA_SUB - (reset and widgets.len(reset) + 1 or 0))
-        head[2] = { text = widgets.truncate(window.label, room), style = label_style }
-        rows[#rows + 1] = with_note(head, reset, { fg = theme.muted }, edge)
-      end
-      if window.remaining then
-        gauge_spans(gauge, window.remaining, bar)
-      else
-        gauge[#gauge + 1] = {
-          text = widgets.truncate(window.status, math.max(1, edge - gauge_at)),
-          style = { fg = theme.warn },
-        }
-      end
-      if one_line and reset then
-        local used = 0
-        for _, span in ipairs(gauge) do
-          used = used + widgets.len(span.text)
-        end
-        gauge[#gauge + 1] = {
-          text = "  " .. widgets.truncate(reset, math.max(1, inner - used - 2)),
-          style = { fg = theme.muted },
-        }
-      end
-      rows[#rows + 1] = { type = "text", len = 1, text = { clip(gauge, inner) } }
-    end
-  end
-end
-
-local function push_system(rows, system, width)
-  section(rows, "SYSTEM", width)
-  local used, total = system.memory_used or 0, system.memory_total or 0
-  local ratio = (total > 0) and (used / total) or 0
-  local pair = format_bytes_pair(used, total)
-  local bar, keep, label_width = group_bar({ "cpu", "mem" }, { pair }, width)
-
-  rows[#rows + 1] = meter("cpu", (system.cpu_percent or 0) / 100, nil, bar, label_width)
-  rows[#rows + 1] = meter("mem", ratio, keep and pair or nil, bar, label_width)
-end
-
-local function push_automations(rows, automations, width)
-  local live = {}
-  for _, entry in ipairs(automations) do
-    if entry.enabled then
-      live[#live + 1] = entry
-    end
-  end
-  if #live == 0 then
-    return
-  end
-
-  section(rows, { "AUTOMATIONS · " .. #live, "AUTOMATIONS" }, width)
-  for index = 1, math.min(#live, AUTOMATION_ROWS) do
-    local entry = live[index]
-    local outcome = entry.last_outcome
-    local style = { fg = theme.muted }
-    if outcome == "failed" or outcome == "error" then
-      style = { fg = theme.bad }
-    elseif outcome == "ok" or outcome == "success" then
-      style = { fg = theme.ok }
-    end
-    local room = inner_width(width) - #INDENT
-    local schedule = widgets.len(entry.schedule or "")
-    local tail = outcome and 2 + widgets.len(outcome) or 0
-    local spans = {
-      {
-        text = widgets.truncate(entry.name or "?", math.max(8, room - 2 - schedule - tail)),
-        style = { fg = theme.secondary },
-      },
-    }
-    if outcome then
-      spans[#spans + 1] = { text = "  " .. outcome, style = style }
-    end
-    spans[#spans + 1] = { text = "  " .. (entry.schedule or ""), style = { fg = theme.muted } }
-    rows[#rows + 1] = plain_row(spans, width)
-  end
-  if #live > AUTOMATION_ROWS then
-    local more = string.format("+%d more", #live - AUTOMATION_ROWS)
-    rows[#rows + 1] = plain_row({ { text = more, style = { fg = theme.muted } } }, width)
-  end
 end
 
 local function selected_session()
@@ -914,9 +368,87 @@ local function name_of(id)
   return nil
 end
 
-local function scroll(lines)
-  local offset = math.min(state.info_scroll or 0, scroll_limit)
-  state.info_scroll = math.max(0, math.min(scroll_limit, offset + lines))
+local CARD_BORDERS = 2
+local TILE_MIN = 9
+local PROVIDER_COLS = 7
+local WINDOW_COLS = 8
+local PERCENT_COLS = 5
+local RESET_COLS = 4
+local BAR_MIN = 3
+local BAR_ROOMY = 8
+local OVERLAY_GAPS = 6
+local STACKED_INDENT = 2
+local WORDS = {
+  ["5-hour"] = "5h",
+  week = "wk",
+  weekly = "wkly",
+  premium = "prem",
+  interactions = "int",
+  completions = "compl",
+  Gemini = "Gem",
+}
+
+local function line(spans)
+  return { type = "text", len = 1, text = { spans } }
+end
+
+local function card_width(width)
+  return inner_width(width) - CARD_BORDERS
+end
+
+local function card(title, colour, lines, right, cols)
+  local children = {}
+  for _, spans in ipairs(lines) do
+    children[#children + 1] = line(spans)
+  end
+  return {
+    type = "box",
+    len = cols or (#lines + CARD_BORDERS),
+    frame = {
+      title = { { text = " " .. title .. " ", style = { fg = colour, bold = true } } },
+      border_type = "rounded",
+      border_style = { fg = rule_colour(colour) },
+      overlay = right and {
+        top_right = { { text = " " .. right.text .. " ", style = right.style } },
+      } or nil,
+    },
+    children = children,
+  }
+end
+
+local function bar(ratio, cells, tone)
+  ratio = math.max(0, math.min(ratio or 0, 1))
+  cells = math.max(0, cells)
+  local filled = math.floor(ratio * cells + 0.5)
+  return {
+    { text = string.rep("▰", filled), style = { fg = tone } },
+    { text = string.rep("▱", cells - filled), style = { fg = rule_colour(theme.muted) } },
+  }
+end
+
+local function joined(...)
+  local out = {}
+  for _, spans in ipairs({ ... }) do
+    for _, span in ipairs(spans) do
+      out[#out + 1] = span
+    end
+  end
+  return out
+end
+
+local function wrapped(text, style, room, out)
+  for _, piece in ipairs(wrap_text(text, room)) do
+    out[#out + 1] = { { text = " " .. piece, style = style } }
+  end
+end
+
+local function compact_tokens(count)
+  if count >= 1000000 then
+    return string.format("%.0fM", count / 1000000)
+  elseif count >= 1000 then
+    return string.format("%.0fk", count / 1000)
+  end
+  return string.format("%d", count)
 end
 
 local function cols(spans)
@@ -925,6 +457,437 @@ local function cols(spans)
     total = total + widgets.len(span.text or "")
   end
   return total
+end
+
+local function session_lines(session, own, room, beside_modeline)
+  local status = session.status or "idle"
+  local spec = theme.status(status)
+  local lines = {}
+  local who =
+    { { text = " " .. (session.agent or ""), style = { fg = theme.accent, bold = true } } }
+  local place = session.place
+    and { text = " · " .. place_detail(session), style = { fg = theme.secondary } }
+  if place and cols(who) + widgets.len(place.text) <= room then
+    who[#who + 1] = place
+    place = nil
+  end
+  lines[#lines + 1] = clip(who, room)
+  if place then
+    lines[#lines + 1] = clip({ place }, room)
+  end
+  local agent = own and own.agent or {}
+  local model = not beside_modeline and agent.model or nil
+  if model or agent.cli_version then
+    lines[#lines + 1] = clip({
+      { text = " " .. (model or ""), style = { fg = theme.accent } },
+      {
+        text = agent.cli_version and ((model and " v" or "v") .. agent.cli_version) or "",
+        style = { fg = theme.muted },
+      },
+    }, room)
+  end
+  local parent = name_of(session.parent)
+  if parent then
+    lines[#lines + 1] =
+      clip({ { text = " ↳ " .. parent, style = { fg = theme.secondary } } }, room)
+  end
+  if session.host then
+    lines[#lines + 1] =
+      clip({ { text = " ⇅ " .. session.host, style = { fg = theme.accent } } }, room)
+  end
+  local repos = {}
+  if not beside_modeline then
+    repos[1] = primary_repo(session)
+  end
+  for index = 2, #(session.repos or {}) do
+    repos[#repos + 1] = session.repos[index]
+  end
+  for _, repo in ipairs(repos) do
+    lines[#lines + 1] = clip({ { text = " " .. repo, style = { fg = theme.branch } } }, room)
+  end
+  if session.base_branch and session.base_branch ~= session.branch then
+    lines[#lines + 1] = { { text = " base " .. session.base_branch, style = { fg = theme.muted } } }
+  end
+  local git = session.git
+  if git then
+    local spans = {}
+    if not beside_modeline and (git.files > 0 or git.dirty) then
+      spans = joined({ { text = " " } }, diff_spans(git.insertions, git.deletions))
+      local files = (git.files == 1) and "1 file" or string.format("%d files", git.files)
+      spans[#spans + 1] = { text = "  " .. files, style = { fg = theme.text } }
+    end
+    if not beside_modeline and (git.ahead > 0 or git.behind > 0) then
+      spans[#spans + 1] = {
+        text = string.format("  ↑%d ↓%d", git.ahead, git.behind),
+        style = { fg = theme.info },
+      }
+    end
+    for _, span in ipairs(untracked_spans(git)) do
+      span.text = (#spans == 0 and " " or "  ") .. span.text:gsub("^%s+", "")
+      spans[#spans + 1] = span
+    end
+    if #spans > 0 then
+      lines[#lines + 1] = clip(spans, room)
+    end
+  end
+  if own and ((own.cpu_percent or 0) > 0 or (own.memory_bytes or 0) > 0) then
+    lines[#lines + 1] = clip({
+      { text = string.format(" cpu %.0f%%", own.cpu_percent or 0), style = { fg = theme.muted } },
+      { text = "  mem " .. format_bytes(own.memory_bytes or 0), style = { fg = theme.muted } },
+    }, room)
+  end
+  if session.attach_error then
+    wrapped(session.attach_error, { fg = theme.bad }, room - 1, lines)
+  end
+  if session.activity then
+    wrapped(session.activity, { fg = theme.secondary }, room - 1, lines)
+  end
+  if session.notification then
+    local style = (status == "blocked") and { fg = spec.color } or { fg = theme.muted }
+    wrapped(session.notification, style, room - 1, lines)
+  end
+  return lines
+end
+
+local function session_card(session, own, width, beside_modeline)
+  local room = card_width(width)
+  local status = session.status or "idle"
+  local spec = theme.status(status)
+  local title = spec.glyph .. " " .. (session.name or "")
+  local right = { text = status, style = { fg = theme.muted } }
+  if widgets.len(title) + widgets.len(status) + OVERLAY_GAPS > room then
+    right = nil
+  end
+  title = fit_columns(title, room - 2)
+  return card(title, spec.color, session_lines(session, own, room, beside_modeline), right)
+end
+
+local function tile(label, value, detail, cols)
+  local lines = { { { text = " " .. value.text, style = value.style } } }
+  lines[2] = detail and joined({ { text = " " } }, detail) or { { text = "" } }
+  return card(label, theme.muted, lines, nil, cols)
+end
+
+local function tiles_row(tiles, width)
+  if #tiles == 0 then
+    return nil
+  end
+  local room = inner_width(width)
+  local each = math.floor(room / #tiles)
+  local children = {}
+  for index, entry in ipairs(tiles) do
+    local cols = (index == #tiles) and (room - each * (#tiles - 1)) or each
+    children[#children + 1] =
+      tile(entry.label, entry.value, entry.detail and entry.detail(cols - CARD_BORDERS - 1), cols)
+  end
+  return { type = "box", axis = "horizontal", len = 4, children = children }
+end
+
+local function agent_tiles(m, width, beside_modeline)
+  local tiles = {}
+  if m.context_used_percent then
+    local ratio = m.context_used_percent / 100
+    local tone = pressure(ratio)
+    tiles[#tiles + 1] = {
+      label = "ctx",
+      value = {
+        text = string.format("%d%%", math.floor(m.context_used_percent + 0.5)),
+        style = { fg = tone, bold = true },
+      },
+      detail = function(room)
+        local size = m.context_window and compact_tokens(m.context_window) or nil
+        local cells = room - (size and widgets.len(size) + 1 or 0)
+        local spans = bar(ratio, math.max(1, cells), tone)
+        if size and cells >= 1 then
+          spans[#spans + 1] = { text = " " .. size, style = { fg = theme.muted } }
+        end
+        return spans
+      end,
+    }
+  end
+  if m.cost_usd and m.cost_usd > 0 and not beside_modeline then
+    tiles[#tiles + 1] = {
+      label = "cost",
+      value = { text = format_cost(m.cost_usd), style = { fg = theme.accent, bold = true } },
+      detail = m.duration_ms and function()
+        return { { text = format_duration(m.duration_ms), style = { fg = theme.muted } } }
+      end,
+    }
+  elseif m.duration_ms then
+    tiles[#tiles + 1] = {
+      label = "time",
+      value = { text = format_duration(m.duration_ms), style = { fg = theme.text, bold = true } },
+      detail = m.api_duration_ms
+        and function()
+          return {
+            { text = "api " .. format_duration(m.api_duration_ms), style = { fg = theme.muted } },
+          }
+        end,
+    }
+  end
+  if m.input_tokens or m.output_tokens then
+    tiles[#tiles + 1] = {
+      label = "tokens",
+      value = {
+        text = compact_tokens(m.input_tokens or 0) .. "↓ " .. compact_tokens(
+          m.output_tokens or 0
+        ) .. "↑",
+        style = { fg = theme.text, bold = true },
+      },
+      detail = function()
+        local spans = {}
+        if m.lines_added or m.lines_removed then
+          spans = diff_spans(m.lines_added or 0, m.lines_removed or 0)
+        end
+        return spans
+      end,
+    }
+  end
+  if #tiles > 0 and inner_width(width) / #tiles < TILE_MIN then
+    return nil
+  end
+  return tiles_row(tiles, width)
+end
+
+local function system_tiles(system, width)
+  local cpu = (system.cpu_percent or 0) / 100
+  local used, total = system.memory_used or 0, system.memory_total or 0
+  local mem = total > 0 and used / total or 0
+  local function gauge(ratio, label, detail)
+    local tone = pressure(ratio)
+    return {
+      label = label,
+      value = {
+        text = string.format("%d%%", math.floor(ratio * 100 + 0.5)),
+        style = { fg = ratio >= BUSY_RATIO and tone or theme.text, bold = true },
+      },
+      detail = function(room)
+        local extra = detail and (" " .. detail) or ""
+        if widgets.len(extra) > room - 3 then
+          extra = ""
+        end
+        return joined(
+          bar(ratio, room - widgets.len(extra), tone),
+          { { text = extra, style = { fg = theme.muted } } }
+        )
+      end,
+    }
+  end
+  local _, divisor, unit = human_bytes(total)
+  local pair = string.format("%.1f/%.1f%s", used / divisor, total / divisor, unit:sub(1, 1))
+  return tiles_row({ gauge(cpu, "cpu"), gauge(mem, "mem", pair) }, width)
+end
+
+local function window_label(label, cols)
+  local words = {}
+  for word in label:gmatch("%S+") do
+    words[#words + 1] = WORDS[word] or word
+  end
+  return fit_columns(table.concat(words, " "), cols)
+end
+
+local function reset_in(window, now, whole)
+  if window.resets_at and now > 0 then
+    local left = format.duration(window.resets_at - now)
+    return whole and left or (left:gsub(" .*", ""))
+  end
+  return ""
+end
+
+local function lowest_window(reading)
+  local low
+  for _, row in ipairs(reading.rows or {}) do
+    for _, window in ipairs(row.status == "fresh" and row.windows or {}) do
+      if window.remaining and (not low or window.remaining < low.remaining) then
+        low = { remaining = window.remaining, provider = row.provider }
+      end
+    end
+  end
+  return low
+end
+
+local function quota_lines(reading, room, now)
+  if reading.status ~= "ready" then
+    local messages = {
+      untrusted = "trust run in Interface settings",
+      loading = "loading",
+      unavailable = "unavailable",
+    }
+    local message = messages[reading.status] or "unavailable"
+    if reading.reason then
+      message = message .. " · " .. reading.reason:gsub("%c", " ")
+    end
+    local lines = {}
+    wrapped(message, { fg = theme.muted }, room - 1, lines)
+    return lines
+  end
+  if #reading.rows == 0 then
+    return { { { text = " no configured providers", style = { fg = theme.muted } } } }
+  end
+  local numbers = PERCENT_COLS + RESET_COLS
+  local inline = room - (PROVIDER_COLS + 2) - (WINDOW_COLS + 1) - numbers >= BAR_MIN
+  local longest_provider, longest_label = 0, 0
+  for _, row in ipairs(reading.rows) do
+    longest_provider = math.max(longest_provider, widgets.len(account_label(row)))
+    for _, window in ipairs(row.windows or {}) do
+      longest_label = math.max(longest_label, widgets.len(window_label(window.label, room)))
+    end
+  end
+  local provider_cols = math.max(
+    PROVIDER_COLS,
+    math.min(longest_provider, room - 2 - (WINDOW_COLS + 1) - numbers - BAR_ROOMY)
+  )
+  local indent = inline and provider_cols + 2 or STACKED_INDENT
+  local label_cols = math.max(1, math.min(WINDOW_COLS, room - indent - 1 - numbers))
+  if inline then
+    label_cols =
+      math.max(label_cols, math.min(longest_label, room - indent - 1 - numbers - BAR_ROOMY))
+  end
+  local cells = room - indent - (label_cols + 1) - numbers
+  local whole_resets = cells - (format.WIDEST + 1 - RESET_COLS) >= BAR_ROOMY
+  if whole_resets then
+    cells = cells - (format.WIDEST + 1 - RESET_COLS)
+  end
+  if cells < BAR_MIN then
+    cells = 0
+  end
+  local lines = {}
+  for _, row in ipairs(reading.rows) do
+    local provider = fit_columns(account_label(row), inline and provider_cols or room - 1)
+    local name = {
+      text = " " .. widgets.pad(provider, inline and provider_cols + 1 or 0),
+      style = { fg = theme.text, bold = true },
+    }
+    local first = inline
+    if not inline then
+      lines[#lines + 1] = { name }
+    end
+    local note = row.status ~= "fresh" and row.status or row.note
+    if note then
+      lines[#lines + 1] = clip({
+        first and name or { text = string.rep(" ", indent) },
+        { text = note, style = { fg = row.status == "fresh" and theme.muted or theme.warn } },
+      }, room)
+      first = false
+    end
+    for _, window in ipairs(row.status == "fresh" and row.windows or {}) do
+      local spans = { first and name or { text = string.rep(" ", indent) } }
+      first = false
+      spans[#spans + 1] = {
+        text = widgets.pad(window_label(window.label, label_cols), label_cols + 1),
+        style = window.binding and { fg = theme.accent, bold = true } or { fg = theme.muted },
+      }
+      if window.remaining then
+        local tone = quota_tone(window.remaining)
+        spans = joined(spans, bar(window.remaining / 100, cells, tone))
+        spans[#spans + 1] = {
+          text = string.format(" %3d%%", math.floor(window.remaining + 0.5)),
+          style = { fg = tone, bold = true },
+        }
+        spans[#spans + 1] =
+          { text = " " .. reset_in(window, now, whole_resets), style = { fg = theme.muted } }
+      else
+        spans[#spans + 1] = { text = window.status or "", style = { fg = theme.warn } }
+      end
+      lines[#lines + 1] = clip(spans, room)
+      if window.reset and not window.resets_at then
+        lines[#lines + 1] = clip({
+          {
+            text = string.rep(" ", indent) .. "↻ " .. window.reset,
+            style = { fg = theme.muted },
+          },
+        }, room)
+      end
+    end
+  end
+  return lines
+end
+
+local function quota_card(reading, width, title, state)
+  local room = card_width(width)
+  local now = math.floor((thurbox.taken_at_ms or 0) / 1000)
+  local right
+  if state then
+    right = { text = state, style = { fg = state == "ok" and theme.muted or theme.warn } }
+  elseif reading.generated_at and now - reading.generated_at > 90 then
+    right =
+      { text = format.duration(now - reading.generated_at) .. " ago", style = { fg = theme.warn } }
+  elseif reading.status == "ready" then
+    local low = lowest_window(reading)
+    if low and low.remaining <= QUOTA_WARN then
+      right = {
+        text = string.format("low %s %d%%", low.provider, math.floor(low.remaining + 0.5)),
+        style = { fg = quota_tone(low.remaining) },
+      }
+    end
+  end
+  local lead
+  if right and widgets.len(right.text) + widgets.len(title) + OVERLAY_GAPS > room then
+    lead, right = right, nil
+  end
+  local lines
+  if state and reading.status ~= "ready" then
+    lines = {}
+    wrapped(reading.reason or state, { fg = theme.muted }, room - 1, lines)
+  else
+    lines = quota_lines(reading, room, now)
+  end
+  if lead then
+    table.insert(
+      lines,
+      1,
+      { { text = " " .. fit_columns(lead.text, room - 1), style = lead.style } }
+    )
+  end
+  return card(fit_columns(title, room - 2), theme.accent, lines, right)
+end
+
+local function automations_card(automations, width)
+  local live = {}
+  for _, entry in ipairs(automations) do
+    if entry.enabled then
+      live[#live + 1] = entry
+    end
+  end
+  if #live == 0 then
+    return nil
+  end
+  local room = card_width(width)
+  local lines = {}
+  for index = 1, math.min(#live, AUTOMATION_ROWS) do
+    local entry = live[index]
+    local outcome = entry.last_outcome
+    local style = { fg = theme.muted }
+    if outcome == "failed" or outcome == "error" then
+      style = { fg = theme.bad }
+    elseif outcome == "ok" or outcome == "success" then
+      style = { fg = theme.ok }
+    end
+    local schedule = widgets.len(entry.schedule or "")
+    local tail = outcome and 2 + widgets.len(outcome) or 0
+    local spans = {
+      {
+        text = " " .. widgets.truncate(entry.name or "?", math.max(8, room - 3 - schedule - tail)),
+        style = { fg = theme.secondary },
+      },
+    }
+    if outcome then
+      spans[#spans + 1] = { text = "  " .. outcome, style = style }
+    end
+    spans[#spans + 1] = { text = "  " .. (entry.schedule or ""), style = { fg = theme.muted } }
+    lines[#lines + 1] = clip(spans, room)
+  end
+  if #live > AUTOMATION_ROWS then
+    lines[#lines + 1] = {
+      { text = string.format(" +%d more", #live - AUTOMATION_ROWS), style = { fg = theme.muted } },
+    }
+  end
+  return card("AUTOMATIONS · " .. #live, theme.accent, lines)
+end
+
+local function scroll(lines)
+  local offset = math.min(state.info_scroll or 0, scroll_limit)
+  state.info_scroll = math.max(0, math.min(scroll_limit, offset + lines))
 end
 
 local function hints(width)
@@ -962,35 +925,74 @@ local function panel(rows, above, below, width)
   return frame
 end
 
+local function card_row(node, at)
+  if node.axis then
+    local spans = {}
+    for _, child in ipairs(node.children) do
+      spans = joined(spans, card_row(child, at), { { text = " " } })
+    end
+    return spans
+  end
+  if at == 1 then
+    return node.frame.title
+  end
+  local inner = node.children[at - 1]
+  return inner and inner.text[1] or {}
+end
+
+local function crop(row, from, to)
+  local keep = to - from + 1
+  if row.type == "text" and type(row.text) == "table" then
+    local lines = {}
+    for i = from, to do
+      lines[#lines + 1] = row.text[i]
+    end
+    return { type = "text", len = keep, text = lines }
+  end
+  if row.axis or from > 1 or keep <= CARD_BORDERS then
+    local lines = {}
+    for at = from, to do
+      lines[#lines + 1] = card_row(row, at)
+    end
+    return { type = "text", len = keep, text = lines }
+  end
+  local children = {}
+  for i = 1, keep - CARD_BORDERS do
+    children[#children + 1] = row.children[i]
+  end
+  local cropped = {}
+  for key, value in pairs(row) do
+    cropped[key] = value
+  end
+  cropped.children, cropped.len = children, keep
+  return cropped
+end
+
 local function body(width)
   local snapshot = thurbox or {}
   local beside_modeline = modeline_shown()
-
   local session = selected_session()
   local metrics = snapshot.metrics or {}
   local system = metrics.system
   local own = session and (metrics.sessions or {})[session.id] or nil
 
   local rows = {}
-
-  if session then
-    push_session(rows, session, name_of(session.parent), width)
-    push_repos(rows, session, width, beside_modeline)
-    if session.git then
-      push_git(rows, session.git, width, beside_modeline)
+  local function add(node)
+    if node then
+      rows[#rows + 1] = node
     end
-    if own then
-      push_session_resources(rows, own, width)
-    end
-    if own and own.agent then
-      push_agent(rows, own.agent, width, beside_modeline)
-    end
-  else
-    rows[#rows + 1] =
-      plain_row({ { text = "no session selected", style = { fg = theme.muted } } }, width)
   end
 
-  push_quota(rows, width)
+  if session then
+    add(session_card(session, own, width, beside_modeline))
+    if own and own.agent then
+      add(agent_tiles(own.agent, width, beside_modeline))
+    end
+  else
+    add(line({ { text = " no session selected", style = { fg = theme.muted } } }))
+  end
+
+  add(quota_card(quota_reading(), width, "QUOTA"))
   local configured = host_quota.targets(snapshot)
   local groups = host_model:read(
     configured,
@@ -1010,24 +1012,17 @@ local function body(width)
       group.state = "unsupported"
     end
     local label = group.host.name:gsub("%c", " ")
-    push_quota(
-      rows,
-      width,
-      group.drawn,
-      { "QUOTA LEFT · " .. label, "QUOTA · " .. label, label },
-      group.state
-    )
+    add(quota_card(group.drawn, width, "⇅ " .. label, group.state))
   end
 
   -- The kernel publishes a zeroed machine table before its first sample.
   if not beside_modeline and system and (system.memory_total or 0) > 0 then
-    push_system(rows, system, width)
+    add(system_tiles(system, width))
   end
-  push_automations(rows, snapshot.automations or {}, width)
+  add(automations_card(snapshot.automations or {}, width))
 
   rows[#rows + 1] = blank()
   rows[#rows].len = nil
-
   return rows
 end
 
@@ -1078,15 +1073,9 @@ return {
     for _, row in ipairs(rows) do
       local length = row.len or 0
       if length > 0 and at + length > offset and at < offset + height then
-        if length > 1 and row.type == "text" and type(row.text) == "table" then
-          local lines = {}
-          for i = math.max(1, offset - at + 1), math.min(length, offset + height - at) do
-            lines[#lines + 1] = row.text[i]
-          end
-          visible[#visible + 1] = { type = "text", len = #lines, text = lines }
-        else
-          visible[#visible + 1] = row
-        end
+        local from = math.max(1, offset - at + 1)
+        local to = math.min(length, offset + height - at)
+        visible[#visible + 1] = (from == 1 and to == length) and row or crop(row, from, to)
       end
       at = at + length
     end

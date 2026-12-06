@@ -18,21 +18,30 @@ text = {
   end,
 }
 
-local function flatten(node, out)
+local function spans_text(spans)
+  local out = {}
+  for _, span in ipairs(type(spans) == "table" and spans or {}) do
+    out[#out + 1] = span.text or ""
+  end
+  return table.concat(out)
+end
+
+local function flatten(node, out, titles)
+  if node.frame and node.frame.title then
+    titles[#titles + 1] = spans_text(node.frame.title)
+  end
   if node.type == "text" and type(node.text) == "table" then
     for _, line in ipairs(node.text) do
-      local parts = {}
-      for _, span in ipairs(line) do
-        parts[#parts + 1] = span.text or ""
-      end
-      out[#out + 1] = table.concat(parts)
+      out[#out + 1] = spans_text(line)
     end
   end
   for _, child in ipairs(node.children or {}) do
-    flatten(child, out)
+    flatten(child, out, titles)
   end
-  return out
+  return out, titles
 end
+
+local SEVERAL = io.open("tests/fixtures/several.txt"):read("a")
 
 local function snapshot(mods)
   store = { selected = "demo" }
@@ -81,43 +90,37 @@ local function snapshot(mods)
             output_tokens = 3000,
             context_used_percent = 72,
             context_window = 200000,
-            lines_added = 41,
-            lines_removed = 12,
+            lines_added = 7,
+            lines_removed = 3,
           },
         },
       },
     },
   }
-  run = nil
+  thurbox.runs = { quota = { state = "done", status = 0, ok = true, stdout = SEVERAL } }
+  run = function() end
 end
 
-local LABELS = {
-  "agent",
-  "place",
-  "activity",
-  "repo",
-  "base",
-  "diff",
-  "sync",
-  "cpu",
-  "mem",
-  "cost",
-  "time",
-  "tokens",
-  "ctx",
-  "lines",
-}
-
-local function render(mods, width)
+local function render(mods, width, height)
   snapshot(mods)
-  local tree = dofile("info_panel.lua").render({ width = width, height = 200 })
-  return flatten(tree, {}), tree
+  local pane = dofile("info_panel.lua")
+  local tree = pane.render({ width = width, height = height or 200 })
+  local lines, titles = flatten(tree, {}, {})
+  return lines, titles, tree
 end
 
 local function find(lines, pattern)
   for _, line in ipairs(lines) do
     if line:find(pattern) then
       return line
+    end
+  end
+end
+
+local function has_title(titles, pattern)
+  for _, title in ipairs(titles) do
+    if title:find(pattern) then
+      return title
     end
   end
 end
@@ -131,53 +134,65 @@ local function check(name, fn)
   end
 end
 
-for _, width in ipairs({ 44, 60, 80 }) do
-  check("labels align @" .. width, function()
-    local lines = render({}, width)
-    for _, label in ipairs(LABELS) do
-      local line = assert(find(lines, "^  " .. label .. " "), "missing row " .. label)
-      local value = line:find("%S", #label + 3)
-      assert(value == 13, label .. " value starts at column " .. value .. ": " .. line)
-    end
+for _, width in ipairs({ 38, 44, 56 }) do
+  check("session card @" .. width, function()
+    local lines, titles = render({}, width)
+    assert(has_title(titles, "fix%-osc52"), "session card titled by the session")
+    assert(find(lines, "claude"), "agent inside the session card")
+    assert(
+      find(lines, "thurbox/fix/osc52") or find(lines, "thurbox"),
+      "repo inside the session card"
+    )
+    assert(find(lines, "%+41 −12"), "diff inside the session card")
   end)
-  check("headers @" .. width, function()
-    local lines = render({}, width)
-    assert(find(lines, "^  %S+ fix%-osc52 · working ─"), "session header with its state")
-    assert(find(lines, "^  AGENT · opus v2%.1%.3 ─"), "agent header")
-    assert(find(lines, "^  SYSTEM ─"), "system header")
-    assert(find(lines, "^  QUOTA LEFT"), "quota header")
+  check("tiles @" .. width, function()
+    local _, titles = render({}, width)
+    for _, tile in ipairs({ "ctx", "cost", "tokens" }) do
+      assert(has_title(titles, "^ ?" .. tile .. " ?$"), "tile " .. tile)
+    end
+    assert(has_title(titles, "^ ?cpu ?$") and has_title(titles, "^ ?mem ?$"), "machine tiles")
+  end)
+  check("one line per quota window @" .. width, function()
+    local lines, titles = render({}, width)
+    assert(has_title(titles, "QUOTA"), "quota card")
+    assert(find(lines, "claude .*%d+%%"), "provider and its first window on one line")
+    local windows = 0
+    for _, line in ipairs(lines) do
+      if line:find("%d%%") and line:find("[▰▱]") then
+        windows = windows + 1
+      end
+    end
+    assert(windows >= 8, "a gauge line per window, got " .. windows)
   end)
 end
 
+check("fits a 38x61 column without scrolling", function()
+  local _, _, tree = render({}, 38, 61)
+  assert(
+    not spans_text(tree.frame.overlay.bottom_right):find("▼", 1, true),
+    "needed scrolling at 38x61"
+  )
+end)
+
 check("what the modeline shows steps aside", function()
-  local lines = render({ { name = "modeline", state = "drawn" } }, 60)
-  assert(not find(lines, "SYSTEM"), "system section beside a modeline")
-  assert(not find(lines, "^  cost "), "cost beside a modeline")
-  assert(not find(lines, "^  sync "), "ahead/behind beside a modeline")
-  assert(not find(lines, "fix/osc52"), "primary repo and branch beside a modeline")
-  assert(not find(lines, "opus"), "model beside a modeline")
-  assert(find(lines, "^  AGENT · v2%.1%.3 ─"), "version stays in the agent header")
-  assert(find(lines, "^  repo +/w/website"), "extra repositories stay")
-  assert(find(lines, "^  diff +2 untracked"), "untracked files stay")
-  assert(find(lines, "^  ctx .* 72%%  144%.0k/200%.0k"), "context detail stays")
-  assert(find(lines, "^  place +this machine"), "place detail stays")
-  assert(find(lines, "^  cpu +188%%  1%.9 cores"), "the session's own cpu stays")
+  local lines, titles = render({ { name = "modeline", state = "drawn" } }, 38)
+  assert(not has_title(titles, "^ ?cpu ?$"), "machine tiles beside a modeline")
+  assert(not has_title(titles, "^ ?cost ?$"), "cost tile beside a modeline")
+  assert(has_title(titles, "^ ?time ?$"), "time takes the cost tile's place")
+  assert(not find(lines, "%+41"), "diff beside a modeline")
+  assert(find(lines, "2 untracked"), "untracked stays")
+  assert(has_title(titles, "QUOTA"), "quota stays")
 end)
 
 check("a failed modeline does not hide anything", function()
-  local lines = render({ { name = "modeline", state = "failed", error = "boom" } }, 60)
-  assert(find(lines, "^  SYSTEM ─"), "system section hidden by a broken modeline")
+  local _, titles = render({ { name = "modeline", state = "failed", error = "boom" } }, 38)
+  assert(has_title(titles, "^ ?cpu ?$"), "machine tiles hidden by a broken modeline")
 end)
 
 check("key hint on the bottom border", function()
-  local _, tree = render({}, 60)
-  local hint = assert(tree.frame.overlay.bottom_left, "no hint")
-  local textual = ""
-  for _, span in ipairs(hint) do
-    textual = textual .. span.text
-  end
-  assert(textual:find("F2 hide", 1, true), textual)
+  local _, _, tree = render({}, 38)
+  assert(spans_text(tree.frame.overlay.bottom_left):find("F2 hide", 1, true), "no F2 hint")
 end)
 
 assert(failures == 0, failures .. " look cases failed")
-print("Look cases passed: aligned labels, headers, modeline hand-off, key hint")
+print("Look cases passed: session card, tiles, one line per window, fits 38x61, modeline hand-off")

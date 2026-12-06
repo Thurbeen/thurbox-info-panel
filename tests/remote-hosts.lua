@@ -26,6 +26,16 @@ text = {
   end,
 }
 local function flatten(node, lines, width)
+  if node.frame and type(node.frame.title) == "table" then
+    local parts = {}
+    for _, span in ipairs(node.frame.title) do
+      parts[#parts + 1] = span.text or ""
+    end
+    for _, span in ipairs((node.frame.overlay or {}).top_right or {}) do
+      parts[#parts + 1] = span.text or ""
+    end
+    lines[#lines + 1] = table.concat(parts)
+  end
   if node.type == "text" then
     if type(node.text) == "string" then
       lines[#lines + 1] = node.text
@@ -177,7 +187,7 @@ for _, width in ipairs({ 28, 44, 80 }) do
   for _ = 1, 200 do
     local lines = {}
     flatten(pane.render({ width = width, height = 14 }), lines, width)
-    assert(#lines <= 13, "viewport built more lines than its height")
+    assert(#lines <= 1 + 12 + 1, "the panel title, 12 rows and the spacer exceed height 14")
     captured[#captured + 1] = table.concat(lines, "\n")
     pane.on_scroll({ up = false })
   end
@@ -211,7 +221,7 @@ for _, width in ipairs({ 28, 44, 80 }) do
     "Opus",
     "80%",
     "90%",
-    "↻ 3h",
+    "% 3h",
   }) do
     assert(all:find(want, 1, true), "scrolled quota panel missing " .. want)
   end

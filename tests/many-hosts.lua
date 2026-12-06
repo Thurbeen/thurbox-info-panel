@@ -22,6 +22,16 @@ text = {
   end,
 }
 local function flatten(node, lines, width)
+  if node.frame and type(node.frame.title) == "table" then
+    local parts = {}
+    for _, span in ipairs(node.frame.title) do
+      parts[#parts + 1] = span.text or ""
+    end
+    for _, span in ipairs((node.frame.overlay or {}).top_right or {}) do
+      parts[#parts + 1] = span.text or ""
+    end
+    lines[#lines + 1] = table.concat(parts)
+  end
   if node.type == "text" and type(node.text) == "string" then
     lines[#lines + 1] = node.text
   elseif node.type == "text" then
@@ -166,9 +176,9 @@ for _, width in ipairs({ 28, 44 }) do
   local body = table.concat(lines, "\n")
   for name, want in pairs(expect) do
     local title
-    for _, line in ipairs(lines) do
+    for i, line in ipairs(lines) do
       if line:find(name, 1, true) then
-        title = line
+        title = line .. " " .. (lines[i + 1] or "")
         break
       end
     end
@@ -177,12 +187,12 @@ for _, width in ipairs({ 28, 44 }) do
     local short = want:sub(1, 6)
     assert(title:find(short, 1, true), name .. " title lacks its state: " .. title)
   end
-  -- Compact: an offline host is its title and one reason line.
   for i, line in ipairs(lines) do
     if line:find("down-02", 1, true) then
+      local next_host = lines[i + 2] .. lines[i + 3]
       assert(
-        lines[i + 3]:find("unreachable-03", 1, true),
-        "offline host took more than its title, a reason and a spacer"
+        next_host:find("unreachable-03", 1, true),
+        "offline host card took more than its title, its state and one reason line"
       )
     end
   end

@@ -1,11 +1,8 @@
-  QUOTA LEFT · LOCAL ──────────────────── 3m ago
-  claude
-    session       ━━━━━━━━━━━───  80%  ↻ 3h
-    week          ━━━━━━━━──────  60%  ↻ 1d 5h
-    Opus week     ━━━━━━━━━━━━━─  90%  ↻ 5d 21h
-  codex
-    session       ━━━━━─────────  33%  ↻ <1m
-    week          ━━━━━━────────  45%
-  copilot                            auth needed
-  antigravity
-    Gemini weekly ━━━━━━━━━━━───  75%  ↻ 5d
+ QUOTA | 3m ago 
+ claude      session  ▰▰▰▰▰▰▰▰▰▱▱  80% 3h
+             wk       ▰▰▰▰▰▰▰▱▱▱▱  60% 1d 5h
+             Opus wk  ▰▰▰▰▰▰▰▰▰▰▱  90% 5d 21h
+ codex       session  ▰▰▰▰▱▱▱▱▱▱▱  33% <1m
+             wk       ▰▰▰▰▰▱▱▱▱▱▱  45%
+ copilot     auth needed
+ antigravity Gem wkly ▰▰▰▰▰▰▰▰▱▱▱  75% 5d

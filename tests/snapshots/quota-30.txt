@@ -1,17 +1,12 @@
-  QUOTA LEFT ──────── 3m ago
-  claude
-    session             ↻ 3h
-    ━━━━━━━━━━━━━━━────  80%
-    week             ↻ 1d 5h
-    ━━━━━━━━━━━────────  60%
-    Opus week       ↻ 5d 21h
-    ━━━━━━━━━━━━━━━━━──  90%
-  codex
-    session            ↻ <1m
-    ━━━━━━─────────────  33%
-    week
-    ━━━━━━━━━──────────  45%
-  copilot        auth needed
-  antigravity
-    Gemini weekly       ↻ 5d
-    ━━━━━━━━━━━━━━─────  75%
+ QUOTA | 3m ago 
+ claude
+  session  ▰▰▰▰▰▱  80% 3h
+  wk       ▰▰▰▰▱▱  60% 1d
+  Opus wk  ▰▰▰▰▰▱  90% 5d
+ codex
+  session  ▰▰▱▱▱▱  33% <1m
+  wk       ▰▰▰▱▱▱  45%
+ copilot
+  auth needed
+ antigravity
+  Gem wkly ▰▰▰▰▰▱  75% 5d

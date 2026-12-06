@@ -24,12 +24,16 @@ text = {
 }
 
 local function flatten(node, lines)
+  if node.frame and type(node.frame.title) == "table" then
+    local parts = {}
+    for _, span in ipairs(node.frame.title) do
+      parts[#parts + 1] = span.text or ""
+    end
+    lines[#lines + 1] = "[" .. table.concat(parts) .. "]"
+  end
   if node.type == "text" then
     if type(node.text) == "string" then
       lines[#lines + 1] = node.text
-    elseif node.text.text ~= nil then
-      -- One span is one line: `widgets.divider` draws a section rule this way.
-      lines[#lines + 1] = node.text.text
     else
       for _, line in ipairs(node.text or {}) do
         local parts = {}
@@ -44,6 +48,18 @@ local function flatten(node, lines)
     flatten(child, lines)
   end
   return lines
+end
+
+local function body_of(node)
+  if node.type == "box" and node.above ~= nil then
+    return node
+  end
+  for _, child in ipairs(node.children or {}) do
+    local found = body_of(child)
+    if found then
+      return found
+    end
+  end
 end
 
 local function read(path)
@@ -135,52 +151,35 @@ run_forget = function()
 end
 command = function() end
 
--- Every content line the pane draws, at a height that fits all of it.
-local function reference(pane, width)
-  local lines = flatten(pane.render({ width = width, height = 10000 }), {})
+local function content(pane, width, height)
+  local rows, lines = 0, {}
+  for _, child in ipairs(body_of(pane.render({ width = width, height = height })).children) do
+    rows = rows + (child.len or 0)
+    flatten(child, lines)
+  end
   while #lines > 0 and lines[#lines]:match("^%s*$") do
     lines[#lines] = nil
   end
-  return lines
+  return lines, rows
 end
 
--- The viewport's content lines: the pane ends every frame with one spacer.
 local function frame(pane, width, height)
-  local lines = flatten(pane.render({ width = width, height = height }), {})
-  assert(lines[#lines] == "", "frame lost its trailing spacer")
-  lines[#lines] = nil
-  assert(#lines <= height - 2, "viewport drew more lines than fit at height " .. height)
+  local lines, rows = content(pane, width, height)
+  assert(rows <= height - 2, "viewport drew " .. rows .. " rows at height " .. height)
   return lines
 end
 
--- Where `lines` sits inside `all`, searching from `from` so repeated blank lines
--- resolve to the position scrolling down actually reached.
-local function window(all, lines, from)
-  for start = from, #all - #lines + 1 do
-    local same = true
-    for i = 1, #lines do
-      if all[start + i - 1] ~= lines[i] then
-        same = false
-        break
-      end
-    end
-    if same then
-      return start
-    end
-  end
-  error("frame is not a contiguous slice of the panel:\n" .. table.concat(lines, "\n"))
+local function unframed(line)
+  return (line:gsub("^%[(.*)%]$", "%1"))
 end
 
--- Step down with `down` until the frame stops moving, then back up with `up`.
--- Every line must be shown on the way down, and the top must come back.
 local function sweep(pane, width, height, down, up, label)
-  local all = reference(pane, width)
-  local seen, at, previous, steady = {}, 1, nil, 0
+  local all = content(pane, width, 10000)
+  local seen, previous, steady = {}, nil, 0
   for _ = 1, #all * 4 + 10 do
     local lines = frame(pane, width, height)
-    at = window(all, lines, at)
-    for i = at, at + #lines - 1 do
-      seen[i] = true
+    for _, line in ipairs(lines) do
+      seen[#seen + 1] = unframed(line)
     end
     local key = table.concat(lines, "\n")
     steady = key == previous and steady + 1 or 0
@@ -190,19 +189,20 @@ local function sweep(pane, width, height, down, up, label)
     previous = key
     down()
   end
-  for i = 1, #all do
+  for i, line in ipairs(all) do
     assert(
-      seen[i],
-      string.format("%s skipped line %d/%d at %dx%d: %q", label, i, #all, width, height, all[i])
+      table.concat(seen, "\n"):find(unframed(line):match("^%s*(.-)%s*$"), 1, true),
+      string.format("%s skipped line %d/%d at %dx%d: %q", label, i, #all, width, height, line)
     )
   end
-  local bottom = frame(pane, width, height)
-  assert(bottom[#bottom] == all[#all], label .. " never reached the last component")
+  frame(pane, width, height)
+  local body = body_of(pane.render({ width = width, height = height }))
+  assert(body.below == 0, label .. " never reached the last component")
   for _ = 1, #all * 4 + 10 do
     up()
   end
   local top = frame(pane, width, height)
-  assert(top[1] == all[1], label .. " never returned to the first component")
+  assert(unframed(top[1]) == unframed(all[1]), label .. " never returned to the first component")
   return all
 end
 
@@ -215,12 +215,12 @@ for _, width in ipairs({ 28, 36, 44 }) do
     end, function()
       assert(pane.on_scroll({ up = true }) == true, "wheel up was declined")
     end, "wheel")
-    local rules = 0
+    local cards = 0
     for _, line in ipairs(all) do
-      rules = rules + ((line:find("^  %S.* ─") and line:sub(-3) == "─") and 1 or 0)
+      cards = cards + (line:find("^%[") and 1 or 0)
     end
-    assert(rules >= 5, "section rules vanished from the panel: " .. rules)
-    for _, want in ipairs({ "fix-osc52-tmux", "QUOTA LEFT", "third-host", "AUTOMATIONS" }) do
+    assert(cards >= 5, "cards vanished from the panel: " .. cards)
+    for _, want in ipairs({ "fix-osc52-tmux", "QUOTA", "third-host", "AUTOMATIONS" }) do
       assert(
         table.concat(all, "\n"):find(want, 1, true),
         "mixed content lacks " .. want .. " at width " .. width
@@ -256,12 +256,14 @@ end
 assert(pane.focusable == false, "scrolling must not make the readout take focus")
 -- One palette page moves by the viewport less one line of context, measured
 -- by the render before it, at every short height.
+local function at(subject, width, height)
+  return body_of(subject.render({ width = width, height = height }))
+end
 for _, h in ipairs({ 5, 8, 14 }) do
   state = {}
-  local all = reference(pane, 36)
-  local before = window(all, frame(pane, 36, h), 1)
+  local before = at(pane, 36, h).above
   pane.on_action("info.scroll.down")
-  local after = window(all, frame(pane, 36, h), before)
+  local after = at(pane, 36, h).above
   assert(
     after - before == h - 3,
     string.format("a page at height %d moved %d lines", h, after - before)
@@ -280,20 +282,19 @@ for _ = 1, 500 do
 end
 thurbox.hosts = { thurbox.hosts[1] }
 thurbox.automations = {}
-local shrunk = reference(pane, width)
-local lines = frame(pane, width, height)
-assert(#lines == height - 2, "shrunk content left the viewport partly blank")
-assert(lines[#lines] == shrunk[#shrunk], "shrunk content did not clamp to its new end")
--- A wheel tick up after the shrink moves at once: no hidden overshoot to unwind.
+local _, total = content(pane, width, 10000)
+local _, rows = content(pane, width, height)
+assert(rows == height - 2, "shrunk content left the viewport partly blank")
+assert(at(pane, width, height).below == 0, "shrunk content did not clamp to its new end")
+local last_offset = at(pane, width, height).above
 pane.on_scroll({ up = true })
-local above = frame(pane, width, height)
-assert(above[#above] ~= lines[#lines], "scroll kept overshoot from the longer content")
--- Growing the column shows more of the same position without blank padding.
-local tall = frame(pane, width, 20)
-assert(#tall == math.min(18, #shrunk), "taller viewport did not fill")
--- Content that fits entirely needs no scrolling and stays at the top.
-local fits = frame(pane, width, 10000)
-assert(fits[1] == shrunk[1], "content that fits did not start at the top")
+assert(
+  at(pane, width, height).above == last_offset - 1,
+  "scroll kept overshoot from the longer content"
+)
+local _, tall = content(pane, width, 20)
+assert(tall == math.min(18, total), "taller viewport did not fill")
+assert(at(pane, width, 10000).above == 0, "content that fits did not start at the top")
 
 local function counts(h)
   local overlay = pane.render({ width = width, height = h }).frame.overlay
