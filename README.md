@@ -15,37 +15,61 @@ demo/record.sh` for the second).
 
 ## What it shows
 
-The panel reads like the other thurbox look mods
+The panel is a stack of framed cards, in the visual language of the other
+thurbox look mods
 ([status-cards](https://github.com/Thurbeen/thurbox-status-cards),
 [modeline](https://github.com/Thurbeen/thurbox-modeline),
-[mission-control](https://github.com/Thurbeen/thurbox-mission-control)):
+[mission-control](https://github.com/Thurbeen/thurbox-mission-control)). At
+the default 38 columns everything fits in 28 rows without scrolling (recorded
+by `demo/record.sh` with mock agent numbers):
 
 ```text
-  ◐ fix-osc52 · working ──────────────────
-  agent     claude
-  place     this machine (mux)
-  repo      thurbox/fix/osc52
-  diff      +41 −12  4 files  2 untracked
-  cpu       188%  1.9 cores
-
-  AGENT · opus v2.1.3 ────────────────────
-  tokens    12.0k in / 3.0k out
-  ctx       ━━━━━━━━━━━━━━───  72%  144.0k/200.0k
-
-  QUOTA LEFT · LOCAL ─────────────────────
-  claude
-    session       ━━━━━━━━━━━───  80%  ↻ 3h
+╭ ◐ rate-limit ─────────── working ╮
+│ sh · this machine                │
+│ opus-4 v2.1.3                    │
+│ api-server                       │
+│ +4 −1  1 file  1 untracked       │
+│ cpu 41%  mem 412.0 MB            │
+│ fleet attach: the runtime serving│
+│ place local offers no live view  │
+│ of Task/rate-limit               │
+╰──────────────────────────────────╯
+╭ ctx ─────╮╭ cost ────╮╭ tokens ──╮
+│ 72%      ││ $0.42    ││ 12k↓ 3k↑ │
+│ ▰▰▰▱ 200k││ 12m      ││ +41 −12  │
+╰──────────╯╰──────────╯╰──────────╯
+╭ QUOTA ──────────── low codex 25% ╮
+│ claude  session  ▰▰▰▰▰▰▱  80% 2h │
+│         wk       ▰▰▰▰▱▱▱  60% 4d │
+│         Opus wk  ▰▰▰▰▰▰▱  90% 5d │
+│ codex   session  ▰▰▰▰▰▰▱  80% 2h │
+│         wk       ▰▰▱▱▱▱▱  25% 4d │
+│ copilot prem int ▰▰▰▰▰▱▱  70% 24d│
+│ antigr… Gem 5h   ▰▰▰▰▰▰▱  80% 2h │
+│         Gem wkly ▰▰▱▱▱▱▱  35% 4d │
+╰──────────────────────────────────╯
+╭ cpu ───────────╮╭ mem ───────────╮
+│ 23%            ││ 43%            │
+│ ▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱││ ▰▰▱▱ 13.5/31.3G│
+╰────────────────╯╰────────────────╯
 ```
 
-- Every section opens with an uppercase header and a rule tinted to its
-  colour. The selected session's header carries its state glyph, name and
-  state in the state's colour, as the session tree draws them.
-- Every value has a short lowercase label (`agent`, `place`, `diff`, `ctx`,
-  `cpu`, `mem`), and every value starts in one column.
-- Context, CPU and memory gauges turn to the warning colour at 70% and to the
-  danger colour at 90%, like the modeline's.
+- The session card's title is the session tree's state glyph and name in the
+  state's colour, with the state on the right. Inside: agent and place, model
+  and version, parent, host, repositories, base branch, diff, the session's own
+  CPU and memory, then what the session is doing or waiting on.
+- The agent's context, cost and tokens are three tiles under it; the machine's
+  CPU and memory are two tiles at the bottom.
+- Each quota window is one line: provider, window, gauge, what is left and the
+  time to reset. The card's border names the lowest window at 40% or less.
+  Each remote host has its own card titled `⇅ <host>`, with its state on the
+  border.
+- Gauges turn to the warning colour at 70% and to the danger colour at 90%,
+  like the modeline's; quota gauges colour what is left instead.
 - The border carries the panel's key (`F2 hide`) at the bottom left, and how
-  many lines are above (`▲ 3`) and below (`▼ 4`) when the column is too short.
+  many rows are above (`▲ 3`) and below (`▼ 4`) when the column is too short.
+- Wider columns show longer labels and whole reset times (`1d 5h`). Below
+  about 34 columns each provider sits on its own line above its windows.
 
 ### Beside the modeline
 
@@ -56,8 +80,8 @@ the panel stops repeating what the modeline row already shows:
 | --- | --- |
 | the primary repository and branch | further repositories and the base branch |
 | `+`/`−` lines, files changed, ahead and behind | untracked files and a dirty tree with no diff |
-| the agent's model and cost | the agent's version, time, tokens, context with its size, lines and cache |
-| the SYSTEM section (machine CPU and memory) | the session's own CPU and memory |
+| the agent's model and cost (the cost tile shows time instead) | the agent's version, time, tokens and context with its size |
+| the machine CPU and memory tiles | the session's own CPU and memory |
 
 The place's full name (`this machine (mux)`), activity, signal and every quota
 block stay too: the modeline shows none of them. Remove the modeline and the
@@ -85,8 +109,7 @@ end
 ```
 
 Run `thurbox-cli mod check`, then press **F2** or click **info**. It follows
-`store.selected`; it is a readout and does not take keyboard focus. The compact
-layout below 36 columns drops the padded label column.
+`store.selected`; it is a readout and does not take keyboard focus.
 
 Remove it with `thurbox-cli mod remove info_panel` and delete the layout entry.
 
@@ -107,10 +130,11 @@ command-palette mod, whose keys view lists F2 too:
 Bind the scroll actions in `ui.json` bindings if you want keys for them.
 
 When the column is too short for everything, the whole panel scrolls: the wheel
-over it moves one line per report, and the palette's **scroll the info panel
+over it moves one row per report, and the palette's **scroll the info panel
 down a page** and **up a page** do the same without a mouse (bind them to keys
-in `ui.json` bindings if you like; the panel takes no keys of its own). The border
-counts the lines above (`▲ 3`, top right) and below (`▼ 4`, bottom right), as
+in `ui.json` bindings if you like; the panel takes no keys of its own). A card cut by
+the top edge draws its rows without its frame. The border
+counts the rows above (`▲ 3`, top right) and below (`▼ 4`, bottom right), as
 thurbox's own lists do; the position is kept to what fits after a resize or a
 refresh. Theme roles follow the selected light or dark palette.
 
@@ -191,38 +215,38 @@ No polling, process launch or network access happens in `render`. Requests have 
 or result state change, or the snapshot crosses a minute boundary. The kernel
 caches the pure render between changes.
 
-Each provider gets a name line, and every window it reports gets its own gauge,
-after fleet's queue-pane FUEL rows:
+Every window a provider reports gets its own line in the QUOTA card, here at
+50 columns (`tests/snapshots/quota-50.txt`):
 
 ```text
-  QUOTA LEFT · LOCAL ──────────────────── 3m ago
-  claude
-    session       ━━━━━━━━━━━───  80%  ↻ 3h
-    week          ━━━━━━━━──────  60%  ↻ 1d 5h
-    Opus week     ━━━━━━━━━━━━━─  90%  ↻ 5d 21h
-  codex
-    session       ━━━━━─────────  33%  ↻ <1m
-    week          ━━━━━━────────  45%
-  copilot                            auth needed
-  antigravity
-    Gemini weekly ━━━━━━━━━━━───  75%  ↻ 5d
+╭ QUOTA ─────────────────────────────── 3m ago ╮
+│ claude      session  ▰▰▰▰▰▰▰▰▰▱▱  80% 3h     │
+│             wk       ▰▰▰▰▰▰▰▱▱▱▱  60% 1d 5h  │
+│             Opus wk  ▰▰▰▰▰▰▰▰▰▰▱  90% 5d 21h │
+│ codex       session  ▰▰▰▰▱▱▱▱▱▱▱  33% <1m    │
+│             wk       ▰▰▰▰▰▱▱▱▱▱▱  45%        │
+│ copilot     auth needed                      │
+│ antigravity Gem wkly ▰▰▰▰▰▰▰▰▱▱▱  75% 5d     │
+╰──────────────────────────────────────────────╯
 ```
 
 Session, week and model windows stay separate, at every width and in the
 provider's order; nothing is summed. The labels of the windows with the least
-left are drawn in the bold accent. Bars start, and numbers end, in one column
-across the block.
+left are drawn in the bold accent. Labels are shortened (`wk`, `wkly`, `5h`,
+`prem int`, `Gem`) to keep one line per window, and gauges start, and numbers
+end, in one column across the card.
 
 Times are compact countdowns and ages: the two largest units, floored, with no
 seconds (`<1m`, `45m`, `5h`, `23h 59m`, `1d 5h`, `10d`, and from a hundred days
 only `144d`; `now` once due). A reset the provider gives only as text is shown as
-given. The reading's age appears beside the heading only once a refresh is
-overdue (over 90 seconds old).
+given, on a line under its window. The reading's age appears on the card's
+border only once a refresh is overdue (over 90 seconds old). At 38 columns a
+countdown shows its largest unit (`1d`); wider columns show both.
 
-When a bar would be shorter than eight cells beside its label, as in the compact
-layout, each window takes two lines: its label with the reset at the right, then
-a gauge across the column. Gauge colours use the active theme's good, warning
-and danger roles: remaining above 40%, above 15% through 40%, and 15% or less.
+Below about 34 columns the provider takes its own line above its windows, and
+the gauge is dropped where fewer than three cells would remain. Gauge colours
+use the active theme's good, warning and danger roles: remaining above 40%,
+above 15% through 40%, and 15% or less.
 
 A provider with no credential on the machine is left out, as is Antigravity when
 its language server is not running. Otherwise its name line says what went wrong:
@@ -248,7 +272,7 @@ read or shown. On Windows the panel shows **not read on Windows yet**.
 ### Remote host quotas
 
 Every other machine your sessions can run on gets its own block below the local
-one, **QUOTA LEFT · <host>**; scroll the panel to reach the later ones.
+one, titled **⇅ <host>**; scroll the panel to reach the later ones.
 The machines come from two places, one block per machine:
 
 - each `mux/<name>` Fleet place (`mux/devbox` is reached as `ssh devbox`),
@@ -319,19 +343,19 @@ entry. Mod updates use `thurbox-cli mod update`.
 | Session header, agent, parent, host, place, activity and signal | selected session snapshot |
 | `repo`, `base`, `diff` and `sync` | session directories and git snapshot |
 | The session's own `cpu` and `mem` | `metrics.sessions[id]` |
-| Agent `cost`, `time`, `tokens`, `ctx`, `lines` and `cache` | optional agent statusline metrics |
-| SYSTEM `cpu` and `mem` | `metrics.system` |
+| Agent `ctx`, `cost`, `time`, `tokens` and lines tiles | optional agent statusline metrics |
+| Machine `cpu` and `mem` tiles | `metrics.system` |
 | Enabled automations and schedules | `thurbox.automations` |
 
-**place** names the place the session runs on in the wording of Thurbox's
+The place names the place the session runs on in the wording of Thurbox's
 place picker: **this machine (herdr)** for a runtime's local place, **a mux
 place** for another one. It reads `session.place`, published since Thurbox
-**3.26.0**; on an older Thurbox the row is omitted. Until the session's Fleet
-has listed its places, the row shows the place's own name, such as `herdr/local`.
+**3.26.0**; on an older Thurbox it is omitted. Until the session's Fleet
+has listed its places, the card shows the place's own name, such as `herdr/local`.
 
 Absent metrics are omitted. Process CPU can exceed one core, so it is a plain
 percentage rather than a capped gauge. The old agent/host-specific usage section
-is replaced by the account quota section. All widths are measured with Thurbox's
+is replaced by the account quota card. All widths are measured with Thurbox's
 injected `text` API, including wrapping and truncation.
 
 ## Development
@@ -347,12 +371,13 @@ Thurbox and those tools on PATH. Tests never grant a capability or change the
 live interface. JSON fixtures cover several providers, two accounts, individual
 session/weekly/model windows,
 unavailable, untrusted and stale readings; render tests cover 28, 44 and 80 columns and forbid worker
-requests from drawing. `tests/snapshots/` pins the quota section at 50 and 30 columns
+requests from drawing. `tests/snapshots/` pins the QUOTA card at 50 and 30 columns
 (`lua tests/snapshot.lua .cache/check/ui --update` rewrites them), and
 `tests/format.lua` pins the duration format at its boundaries.
-`tests/look.lua` checks the label column, the headers, the border hint and
-what steps aside for the modeline; `tests/look.py` checks the same in a real
-TUI, with the palette's action list.
+`tests/look.lua` checks the cards and tiles, one line per quota window, that
+everything fits a 38x61 column, the border hint and what steps aside for the
+modeline; `tests/look.py` checks the same in a real TUI, with the palette's
+action list.
 Native Windows CI installs and checks the same mod.
 A separate CI job installs, inspects and uninstalls the companion extension on
 Thurbox 2.51.7, its own floor (`python3 tests/extension-smoke.py`); Thurbox 3
@@ -389,8 +414,9 @@ Install the PR revision in a disposable interface, place the column as above,
 and run `thurbox-cli mod check`. Open Thurbox, press F2 and grant run in the
 Interface tab. Use the refresh palette command: each provider you are logged in
 to should show a gauge, percentage and reset countdown for every
-window at 44 columns, with binding labels highlighted, or an honest status word.
-At 28 columns, each window should take two lines and still be listed. Install
+window at 38 and 44 columns, with binding labels highlighted, or an honest
+status word. At 28 columns each provider should sit above its windows, and every
+window should still be listed. Install
 the companion extension and leave the interface idle
 across a minute boundary; its quota answer should refresh without switching
 sessions. Hide Info with F2 and show it again. Resize the column to 28 and 44
@@ -403,7 +429,7 @@ shows the mock-data visual path; live provider access requires your own grant.
 For remote hosts, run Thurbox 2.66.0 or later (see
 [Remote host quotas](#remote-host-quotas)) with one or more `hosts.toml` hosts
 where you are logged in to a provider, and use the refresh palette command with no session
-open: each host should get its own **QUOTA LEFT · <host>** block with
+open: each host should get its own **⇅ <host>** card with
 its own readings, beside the local block. An unreachable host should say
 **offline** and why, while the others still show gauges. With four or more
 hosts, scroll down: the fourth host's block is there too. Remove a host from
@@ -412,12 +438,13 @@ before 2.66.0, each host block says **host quota API unavailable** and
 the local block behaves as before.
 
 For scrolling, shrink the terminal or the column until the border shows
-`▼`, scroll the wheel over the panel to the last section (**SYSTEM** or
-**AUTOMATIONS**) and back to the first, then use **scroll the info panel down a
+`▼`, scroll the wheel over the panel to the last card (the **cpu**/**mem**
+tiles or **AUTOMATIONS**) and back to the first, then use **scroll the info panel down a
 page** from the palette. Make the terminal tall again: the counts go away.
 
-For the modeline hand-off, install the modeline: the SYSTEM section, the
-primary repository and the `+`/`−` row leave the panel. Remove it and they
+For the modeline hand-off, install the modeline: the cpu and mem tiles, the
+cost tile, the model, the primary repository and the `+`/`−` numbers leave the
+panel. Remove it and they
 come back.
 
 ## License
