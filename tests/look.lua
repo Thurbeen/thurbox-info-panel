@@ -295,6 +295,155 @@ check("account lanes read by name under their provider at 28-56 columns", functi
   end
 end)
 
+local function layout_faults(node, room, out, where)
+  if node.frame and node.frame.title then
+    room = room - 2
+    where = spans_text(node.frame.title)
+  end
+  if node.type == "text" and type(node.text) == "table" and where then
+    for _, spans in ipairs(node.text) do
+      local s = spans_text(spans)
+      if s:find("%S") then
+        if s:sub(1, 1) ~= " " then
+          out[#out + 1] = string.format("%s: %q has no left margin", where, s)
+        end
+        if text.width(s) > room - 1 then
+          out[#out + 1] = string.format("%s: %q leaves no right margin in %d", where, s, room)
+        end
+      end
+    end
+  end
+  local children = node.children or {}
+  if node.axis == "horizontal" then
+    local sum = 0
+    for _, child in ipairs(children) do
+      sum = sum + (child.len or 0)
+    end
+    if sum ~= room then
+      out[#out + 1] = string.format("a row of tiles spans %d of %d columns", sum, room)
+    end
+    for _, child in ipairs(children) do
+      layout_faults(child, child.len or room, out, where)
+    end
+  else
+    for _, child in ipairs(children) do
+      layout_faults(child, room, out, where)
+    end
+  end
+  return out
+end
+
+local function cut_words(node, out, inside)
+  local title = node.frame and node.frame.title and spans_text(node.frame.title)
+  if title and (title:find("QUOTA", 1, true) or title:find("⇅", 1, true)) then
+    inside = true
+  end
+  if node.type == "text" and type(node.text) == "table" and inside then
+    for _, spans in ipairs(node.text) do
+      local s = spans_text(spans)
+      if s:find("%w…") and not s:find("·", 1, true) then
+        out[#out + 1] = string.format("%q cuts a word", s)
+      end
+    end
+  end
+  for _, child in ipairs(node.children or {}) do
+    cut_words(child, out, inside)
+  end
+  return out
+end
+
+local REMOTE = "build-box"
+local function layout_world(lean, accounts, remote)
+  local world = snapshot(lean)
+  if accounts then
+    local claude = SEVERAL:match("\n@@claude 200\n(:[^\n]*)")
+    world.runs.quota.stdout = SEVERAL
+      .. "@@claude@work 200\n"
+      .. claude
+      .. "\n@@claude@a-much-longer-account-name nologin\n:\n"
+  end
+  if remote then
+    world.hosts[#world.hosts + 1] = { name = REMOTE, detail = "ssh build@build-box", backend = "" }
+    world.runs["quota.host:" .. REMOTE] =
+      { state = "done", status = 0, ok = true, stdout = SEVERAL }
+  end
+  return world
+end
+
+check("every card keeps a blank column on each side at 19-80 columns", function()
+  local bad = {}
+  for width = 19, 80 do
+    for _, lean in ipairs({ false, true }) do
+      for _, accounts in ipairs({ false, true }) do
+        for _, remote in ipairs({ false, true }) do
+          layout_world(lean, accounts, remote)
+          local tree = dofile("info_panel.lua").render({ width = width, height = 400 })
+          for _, fault in ipairs(layout_faults(tree, width, {})) do
+            bad[#bad + 1] =
+              string.format("w%d lean=%s acc=%s remote=%s %s", width, lean, accounts, remote, fault)
+          end
+        end
+      end
+    end
+  end
+  assert(#bad == 0, #bad .. " faults, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 12)))
+end)
+
+check("quota labels are shortened whole, never cut mid-word, at 28-80 columns", function()
+  local bad = {}
+  for width = 28, 80 do
+    for _, accounts in ipairs({ false, true }) do
+      layout_world(false, accounts, true)
+      local tree = dofile("info_panel.lua").render({ width = width, height = 400 })
+      for _, fault in ipairs(cut_words(tree, {})) do
+        bad[#bad + 1] = "w" .. width .. " " .. fault
+      end
+    end
+  end
+  assert(#bad == 0, #bad .. " cuts, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 12)))
+end)
+
+check("a short panel scrolls without a card spilling out of its rows", function()
+  local bad = {}
+  for _, width in ipairs({ 28, 38, 56 }) do
+    for height = 8, 40, 4 do
+      layout_world(false, true, true)
+      state = {}
+      local pane = dofile("info_panel.lua")
+      local seen = 0
+      while true do
+        local tree = pane.render({ width = width, height = height })
+        local body = tree.body or (tree.children and tree.children[1]) or tree
+        local rows = 0
+        for _, row in ipairs(body.children or {}) do
+          rows = rows + (row.len or 0)
+        end
+        if rows > height - 2 then
+          bad[#bad + 1] = string.format(
+            "w%d h%d offset %d: %d rows in %d",
+            width,
+            height,
+            state.info_scroll or 0,
+            rows,
+            height - 2
+          )
+        end
+        for _, fault in ipairs(layout_faults(tree, width, {})) do
+          bad[#bad + 1] =
+            string.format("w%d h%d offset %d %s", width, height, state.info_scroll or 0, fault)
+        end
+        local before = state.info_scroll or 0
+        pane.on_scroll({ up = false })
+        seen = seen + 1
+        if (state.info_scroll or 0) == before or seen > 200 then
+          break
+        end
+      end
+    end
+  end
+  assert(#bad == 0, #bad .. " faults, first: " .. table.concat(bad, "\n", 1, math.min(#bad, 12)))
+end)
+
 check("key hint on the bottom border", function()
   local _, _, tree = render(nil, 38)
   assert(spans_text(tree.frame.overlay.bottom_left):find("F2 hide", 1, true), "no F2 hint")

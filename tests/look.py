@@ -48,6 +48,23 @@ def screen_once(root, ui, ready, name):
         tmux(env, socket, 'kill-server', check=False)
 
 
+BORDERS = set(' │╮╯╭╰─┃┏┓┗┛━')
+
+
+def tight_borders(screen, width):
+    rows = screen.splitlines()
+    top = next(i for i, row in enumerate(rows) if '╭ Info' in row)
+    left = rows[top].index('╭ Info')
+    faults = []
+    for row in rows[top + 1:]:
+        column = row[left:left + width]
+        for i in range(2, len(column) - 1):
+            if column[i] == '│' and column[i - 1] not in BORDERS:
+                faults.append(column)
+                break
+    return faults
+
+
 with tempfile.TemporaryDirectory(prefix='info-look-', dir=cache) as scratch:
     root = Path(scratch)
     shutil.copytree(source/'data', root/'data')
@@ -70,4 +87,13 @@ with tempfile.TemporaryDirectory(prefix='info-look-', dir=cache) as scratch:
     screen, _ = screen_once(root, ui, lambda s: '╭ QUOTA' in s, 'lean')
     assert '╭ QUOTA' in screen, 'quota stays in lean\n' + screen
     assert '╭ cpu' not in screen, 'lean leaves out machine load\n' + screen
-print('Look e2e passed: cards, tiles, hint, palette actions, lean setting')
+    for lean in (False, True):
+        (root/'config'/'ui.json').write_text(json.dumps({'settings': {'info.lean': lean}}))
+        for width in (28, 38, 56):
+            layout.write_text(re.sub(r'slot = "info", len = \d+', f'slot = "info", len = {width}',
+                                     layout.read_text()))
+            screen, _ = screen_once(root, ui, lambda s: '╭ QUOTA' in s, f'tight{width}{lean}')
+            faults = tight_borders(screen, width)
+            assert not faults, (f'width {width} lean {lean}: a glyph touches a card border\n'
+                                + '\n'.join(faults))
+print('Look e2e passed: cards, tiles, hint, palette actions, lean setting, margins at 28/38/56')

@@ -398,6 +398,7 @@ local function name_of(id)
 end
 
 local CARD_BORDERS = 2
+local RIGHT_MARGIN = 1
 local TILE_MIN = 9
 local PROVIDER_COLS = 7
 local WINDOW_COLS = 8
@@ -422,7 +423,7 @@ local function line(spans)
 end
 
 local function card_width(width)
-  return inner_width(width) - CARD_BORDERS
+  return inner_width(width) - CARD_BORDERS - RIGHT_MARGIN
 end
 
 local function card(title, colour, lines, right, cols)
@@ -595,7 +596,7 @@ local function session_card(session, own, width, lean)
 end
 
 local function tile(label, value, detail, cols)
-  local room = cols - CARD_BORDERS
+  local room = cols - CARD_BORDERS - RIGHT_MARGIN
   local lines = {
     clip({ { text = " " .. value.text, style = value.style } }, room),
     detail and clip(joined({ { text = " " } }, detail), room) or { { text = "" } },
@@ -630,8 +631,12 @@ local function tiles_row(tiles, width)
   local children = {}
   for index, entry in ipairs(tiles) do
     local cols = (index == #tiles) and (room - each * (#tiles - 1)) or each
-    children[#children + 1] =
-      tile(entry.label, entry.value, entry.detail and entry.detail(cols - CARD_BORDERS - 1), cols)
+    children[#children + 1] = tile(
+      entry.label,
+      entry.value,
+      entry.detail and entry.detail(cols - CARD_BORDERS - RIGHT_MARGIN - 1),
+      cols
+    )
   end
   return { type = "box", axis = "horizontal", len = 4, children = children }
 end
@@ -812,13 +817,14 @@ local function quota_lines(reading, room, now)
   local lines = {}
   for index, row in ipairs(reading.rows) do
     local label = inline and labels[index] or account_label(row)
-    local provider = fit_columns(label, inline and provider_cols or room - 1)
+    local beside = inline and widgets.len(label) <= provider_cols
+    local provider = fit_columns(label, beside and provider_cols or room - 1)
     local name = {
-      text = " " .. widgets.pad(provider, inline and provider_cols + 1 or 0),
+      text = " " .. widgets.pad(provider, beside and provider_cols + 1 or 0),
       style = { fg = theme.text, bold = true },
     }
-    local first = inline
-    if not inline then
+    local first = beside
+    if not beside then
       lines[#lines + 1] = { name }
     end
     local note = row.status ~= "fresh" and row.status or row.note
