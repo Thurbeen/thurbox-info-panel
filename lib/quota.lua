@@ -618,6 +618,298 @@ local function commandcode(data)
   return windows, credits or nil
 end
 
+local function rounded(value)
+  return value and math.floor(value + 0.5)
+end
+
+local CURSOR_PLAN = {
+  { "totalPercentUsed", "included usage" },
+  { "autoPercentUsed", "auto usage" },
+  { "apiPercentUsed", "API usage" },
+}
+
+local function cursor(data)
+  local usage = object(data.usage)
+  local resets_at = any_epoch(usage.billingCycleEnd)
+  local plan = object(usage.planUsage)
+  local windows = {}
+  for _, spec in ipairs(CURSOR_PLAN) do
+    windows[#windows + 1] = used_window(spec[2], rounded(amount(plan[spec[1]])), resets_at)
+  end
+  local spend = object(usage.spendLimitUsage)
+  local limit = amount(spend.individualLimit)
+  local left = amount(spend.individualRemaining)
+  local used = amount(spend.individualUsed) or limit and left and limit - left
+  if limit and limit > 0 and used then
+    windows[#windows + 1] = used_window("spend limit", rounded(used / limit * 100), resets_at)
+  end
+  local sand = object(data.sand)
+  local pooled = sand.usesPooledEnterpriseAllowance or sand.uses_pooled_enterprise_allowance
+  if pooled ~= true then
+    local reset = any_epoch(sand.nextResetTimestampUtc or sand.next_reset_timestamp_utc)
+    local share = amount(sand.usagePercent) or amount(sand.usage_percent)
+    windows[#windows + 1] = used_window("Grok Bot", rounded(share), reset)
+  end
+  return windows
+end
+
+local function share_used(value)
+  value = amount(value)
+  return value and (value <= 1 and value * 100 or value)
+end
+
+local function alibaba_epoch(value)
+  value = amount(value) or value
+  if type(value) == "number" then
+    return quota.epoch(value > 1e11 and value / 1000 or value)
+  end
+  return quota.epoch(value)
+end
+
+local ALIBABA_NESTED = { "limit", "quota", "modelLimit", "model_limit" }
+local ALIBABA_RESETS = { "resetsAt", "resetAt", "reset_at", "per1WeekResetTime", "nextResetTime" }
+
+local function alibaba_limit(raw)
+  local merged = {}
+  for key, value in pairs(object(raw)) do
+    merged[key] = value
+  end
+  for _, key in ipairs(ALIBABA_NESTED) do
+    if type(merged[key]) == "table" then
+      for k, v in pairs(merged[key]) do
+        merged[k] = v
+      end
+      break
+    end
+  end
+  local name = text(merged.model) or text(merged.modelName) or text(merged.model_name)
+  local remaining = first(merged, { "percentRemaining", "remainingPercent" })
+  local used = share_used(merged.per1WeekPercentage)
+    or first(merged, { "percentUsed", "usedPercent", "usagePercent", "percentage", "percent" })
+  remaining = remaining or used and 100 - percent(used)
+  if not (name and remaining) then
+    return nil
+  end
+  local reset
+  for _, key in ipairs(ALIBABA_RESETS) do
+    reset = reset or merged[key]
+  end
+  return window(name, remaining, alibaba_epoch(reset))
+end
+
+local function alibaba(data)
+  local windows = {}
+  local week = share_used(data.per1WeekPercentage)
+  if week then
+    windows[1] = window("week", 100 - percent(week), alibaba_epoch(data.per1WeekResetTime))
+  end
+  for _, raw in ipairs(object(data.limits)) do
+    windows[#windows + 1] = alibaba_limit(raw)
+  end
+  return windows
+end
+
+local function higgsfield_grant(items, remaining)
+  local grant
+  for _, raw in ipairs(items) do
+    local item = object(raw)
+    local credits, at = amount(item.credits), quota.epoch(item.created_at)
+    if not (credits and at) then
+      return nil
+    end
+    if credits > 0 then
+      local name = (text(item.display_name) or ""):lower():match("^%s*(.-)%s*$")
+      if grant or item.action ~= "grant" or name ~= "subscription credits" then
+        return nil
+      end
+      grant = { limit = credits, at = at }
+    end
+  end
+  if not grant then
+    return nil
+  end
+  local expected = grant.limit
+  for _, raw in ipairs(items) do
+    if quota.epoch(raw.created_at) > grant.at then
+      expected = expected + amount(raw.credits)
+    end
+  end
+  return math.abs(remaining - expected) <= 0.01 and grant.limit or nil
+end
+
+local function higgsfield(data)
+  local remaining = amount(object(data.status).credits)
+  if not remaining then
+    return {}
+  end
+  local spent = object(data.transactions)
+  local items = type(spent.items) == "table" and spent.items or spent
+  local limit = higgsfield_grant(items, remaining)
+  local windows = { limit and window("credits", remaining / limit * 100) }
+  return windows, string.format("%g credits", remaining)
+end
+
+local MUSE_WINDOWS = { { "window" }, { "weekly", "week" } }
+
+local function muse_label(minutes)
+  if minutes == 300 then
+    return "session"
+  elseif minutes and minutes > 0 then
+    return string.format("%gh window", math.floor(minutes / 60 * 100 + 0.5) / 100)
+  end
+  return "window"
+end
+
+local function muse(data, at)
+  if data.is_subs_active == false then
+    return {}, "no active subscription"
+  end
+  local usage = object(data.subs_usage)
+  local windows = {}
+  for _, spec in ipairs(MUSE_WINDOWS) do
+    local raw = object(usage[spec[1]])
+    local used, reset = number(raw.used_percent), number(raw.resets_at)
+    local resets_at = reset and reset >= 1e9 and reset < 1e11 and math.floor(reset) or nil
+    local finished = resets_at and at and resets_at <= at
+    if used and used >= 0 and not finished then
+      local label = spec[2] or muse_label(number(raw.window_duration_mins))
+      windows[#windows + 1] = used_window(label, math.min(100, used), resets_at)
+    end
+  end
+  return windows
+end
+
+local KIMI_USAGES = {
+  { "limit_5h", "five_hour", "session" },
+  { "limit_7d", "weekly", "week" },
+  { "limit_month_total", "month_total", "month" },
+}
+
+local KIMI_UNITS = {
+  TIME_UNIT_SECOND = 1,
+  TIME_UNIT_MINUTE = 60,
+  TIME_UNIT_HOUR = 3600,
+  TIME_UNIT_DAY = 86400,
+}
+
+local function kimi_reset(record)
+  for _, key in ipairs({ "resetTime", "resetAt", "reset_time", "reset_at" }) do
+    local value = type(record[key]) == "string" and quota.epoch(record[key])
+    if value then
+      return value
+    end
+  end
+end
+
+local function kimi_detail(raw)
+  local detail = object(raw)
+  local limit = amount(detail.limit)
+  if not (limit and limit > 0) then
+    return nil
+  end
+  local used, left = amount(detail.used), amount(detail.remaining)
+  used = used and used >= 0 and used or left and math.max(0, limit - left)
+  return used and { used = percent(used / limit * 100), resets_at = kimi_reset(detail) }
+end
+
+local function kimi(data)
+  local found, order = {}, {}
+  local function offer(id, label, used, resets_at)
+    local seen = found[id]
+    if not seen then
+      found[id] = { label = label, used = used, resets_at = resets_at }
+      order[#order + 1] = id
+    elseif used > seen.used then
+      seen.used, seen.resets_at = used, resets_at or seen.resets_at
+    else
+      seen.resets_at = seen.resets_at or resets_at
+    end
+  end
+  local usages = object(data.usages)
+  for _, spec in ipairs(KIMI_USAGES) do
+    local record = object(usages[spec[1]])
+    local ratio = amount(record.used_ratio)
+    if ratio and ratio >= 0 then
+      offer(spec[2], spec[3], percent(ratio * 100), kimi_reset(record))
+    end
+  end
+  local weekly = kimi_detail(data.usage)
+  if weekly then
+    offer("weekly", "week", weekly.used, weekly.resets_at)
+  end
+  local session_taken = false
+  for index, raw in ipairs(object(data.limits)) do
+    local entry = object(raw)
+    local span = object(entry.window)
+    local seconds = (amount(span.duration) or 0) * (KIMI_UNITS[span.timeUnit] or 0)
+    local detail = kimi_detail(entry.detail)
+    if detail and seconds == 18000 and not session_taken then
+      session_taken = true
+      offer("five_hour", "session", detail.used, detail.resets_at)
+    elseif detail then
+      offer("limit:" .. index, "limit " .. index, detail.used, detail.resets_at)
+    end
+  end
+  local windows = {}
+  for _, id in ipairs(order) do
+    local w = found[id]
+    windows[#windows + 1] = window(w.label, 100 - w.used, w.resets_at)
+  end
+  if #windows == 0 then
+    for key in pairs(data) do
+      if key ~= "goods_version" and key ~= "boosterWallet" and next(object(data[key])) then
+        return {}
+      end
+    end
+    return {}, "no quota"
+  end
+  return windows
+end
+
+local function integer(value)
+  if type(value) == "string" and value:match("^%-?%d+$") then
+    value = tonumber(value)
+  end
+  return math.type(value) == "integer" and value
+    or number(value) and value % 1 == 0 and math.abs(value) < 2 ^ 53 and value
+    or nil
+end
+
+local function devin_window(label, status, keys, at)
+  local has_percent, has_reset = status[keys[1]] ~= nil, status[keys[2]] ~= nil
+  local remaining, reset = integer(status[keys[1]]), integer(status[keys[2]])
+  local resets_at = reset and reset > 0 and quota.epoch(reset) or nil
+  if not (has_percent or has_reset) or resets_at and at and resets_at <= at then
+    return nil
+  elseif has_percent and not (remaining and remaining >= 0 and remaining <= 100) then
+    return nil
+  elseif not has_percent and not resets_at then
+    return nil
+  end
+  return window(label, remaining or 0, resets_at)
+end
+
+local function devin(data, at)
+  if type(data.userStatus) ~= "table" then
+    return {}
+  end
+  local status = object(data.userStatus.planStatus)
+  local plan = object(data.planInfo)
+  local micros = integer(status.overageBalanceMicros)
+  local note = micros and micros >= 0 and string.format("%.2f USD left", micros / 1e6) or nil
+  if plan.billingStrategy ~= "BILLING_STRATEGY_QUOTA" then
+    return {}, note or "no quota"
+  end
+  local windows = {
+    devin_window("week", status, { "weeklyQuotaRemainingPercent", "weeklyQuotaResetAtUnix" }, at),
+  }
+  if plan.hideDailyQuota == false then
+    windows[#windows + 1] =
+      devin_window("day", status, { "dailyQuotaRemainingPercent", "dailyQuotaResetAtUnix" }, at)
+  end
+  return windows, note
+end
+
 quota.PROVIDERS = {
   claude = claude,
   codex = codex,
@@ -632,6 +924,12 @@ quota.PROVIDERS = {
   openrouter = openrouter,
   elevenlabs = elevenlabs,
   commandcode = commandcode,
+  cursor = cursor,
+  alibaba = alibaba,
+  higgsfield = higgsfield,
+  muse = muse,
+  kimi = kimi,
+  devin = devin,
 }
 
 local function keys_of(data)
@@ -654,6 +952,12 @@ local function frame_status(status)
     return "unreachable"
   elseif status == "401" or status == "403" then
     return "auth needed"
+  elseif status == "timeout" then
+    return "timed out"
+  elseif status == "deferred" then
+    return "read deferred"
+  elseif status:match("^exit %d+$") then
+    return status
   end
   return "http " .. status
 end

@@ -73,12 +73,29 @@ A pending fetch shows **loading**.
 | OpenRouter | `OPENROUTER_API_KEY`, Pi's `openrouter` entry | `openrouter.ai/api/v1/key` |
 | ElevenLabs | `ELEVENLABS_API_KEY` | `api.elevenlabs.io/v1/user/subscription`, with `xi-api-key` |
 | Command Code | Pi's `commandcode` entry, `COMMAND_CODE_API_KEY`, `COMMANDCODE_API_KEY`, `~/.commandcode/auth.json`, `~/.omp/agent/auth.json` | `api.commandcode.ai/alpha/whoami`, then `alpha/billing/credits` for its org |
+| Cursor | `cursorAuth/accessToken` in the editor's `state.vscdb` (`${CURSOR_STATE_DB}`, else `~/.config/Cursor/User/globalStorage/`), read with `sqlite3 -readonly`; then `${CURSOR_CLI_CONFIG:-~/.config/cursor/auth.json}` on Linux, also after a 401 | `api2.cursor.sh` `DashboardService/GetCurrentPeriodUsage`, then `GetSandUsageStatus` for Grok Bot |
+| Kimi | Pi's `kimi-coding` entry, then Kimi Code's `${KIMI_CODE_HOME:-~/.kimi-code}/credentials/<slot>.json`, its slot and region from `config.toml`; the second also after a 401 | `api.kimi.com/coding/v1/usages` (`api.kimi.ai` for the international region) |
+| Devin | `WINDSURF_API_KEY`, then `windsurf_api_key` in `${XDG_DATA_HOME:-~/.local/share}/devin/credentials.toml`, also after a 401 | `server.codeium.com` `SeatManagementService/GetUserStatus`, the key in the body |
+| Alibaba | the `bl` CLI's own login | `bl usage token-plan --output json` |
+| Higgsfield | the `higgsfield` CLI's own login | `higgsfield account status --json` and `account transactions --json --size 100` |
+| Muse | `providers.meta.access_token` in `${XDG_CONFIG_HOME:-~/.config}/muse/auth.json`, then `META_API_KEY` | `api.meta.ai/muse-code/key`, at most once per 300 seconds |
 
 Pi's store is `${PI_CODING_AGENT_DIR:-~/.pi/agent}/auth.json`. A key that starts
 with `!` or holds `$` is a command or a variable for Pi to expand, so the panel
 skips it. A balance with no window (DeepSeek, a MiniMax balance key, Command
 Code's credits, an OpenRouter key with no spend cap) shows beside the provider's
 name, as in `deepseek  12.34 USD left`.
+
+Alibaba and Higgsfield have no credential the panel can see: their CLI is the
+account, so without `bl` or `higgsfield` on `PATH` the provider is left out.
+Higgsfield's credits show as a percentage only when the transaction page holds
+one subscription grant and the balance matches it minus the spending since;
+otherwise the row shows the balance, as in `higgsfield  150.5 credits`.
+
+Muse's endpoint mints a model API key with every answer. The probe rebuilds the
+answer from its usage numbers alone, so the key never leaves the script, and
+keeps that rebuilt answer in `${XDG_CACHE_HOME:-~/.cache}/thurbox-info-panel/muse`
+for 300 seconds. A refresh inside that time replays it without a request.
 
 Thurbox runs the panel's program with `sh -c`. The program is one POSIX sh
 script, `lib/probe.lua`: it finds each credential, calls the provider, and
@@ -138,10 +155,12 @@ its language server is not running. Otherwise its name line says what went wrong
 
 | State | Meaning |
 | --- | --- |
-| **auth needed** | the provider answered 401 or 403, or MiniMax its login error |
+| **auth needed** | the provider answered 401 or 403, MiniMax its login error, or the Higgsfield CLI asked to sign in |
 | **rate limited**, **refused N** | MiniMax answered with another error code |
-| **curl not found** | the machine has no `curl` |
-| **unreachable** | no connection within 4 seconds, or no full answer in time (8 seconds; 5 per Codex endpoint; 8 seconds for all Antigravity ports) |
+| **curl not found**, **sqlite3 not found** | the machine has no `curl`, or no `sqlite3` beside a Cursor editor store |
+| **exit N**, **timed out** | `bl` or `higgsfield` failed with exit code N, or gave no answer within 8 seconds; a sign-in error reads **auth needed** |
+| **read deferred** | another probe holds Muse's read lock or has a request in flight, or its cache cannot be written |
+| **unreachable** | no connection within 4 seconds, or no full answer in time (8 seconds; 5 per Codex, Cursor, Kimi, Devin and Muse call; 8 seconds for all Antigravity ports) |
 | **http 500** | any other HTTP status |
 | **no quota in: a, b** | the answer held none of the expected fields; these are its keys |
 | **unreadable reply** | the answer was not JSON |
