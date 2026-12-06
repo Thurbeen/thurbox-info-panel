@@ -72,7 +72,7 @@ local cases = {
     name = "several",
     answer = { state = "done", status = 0, ok = true, stdout = several },
     want = {
-      "Quota",
+      "QUOTA",
       "claude",
       "codex",
       "copilot",
@@ -153,7 +153,7 @@ local cases = {
     asks = 0,
   },
   { name = "pending", want = { "loading" } },
-  { name = "cjk", cjk = true, want = { "Name", "loading" } },
+  { name = "cjk", cjk = true, want = { "agent", "loading" } },
   { name = "untrusted", untrusted = true, want = { "trust" } },
 }
 local function highlighted(node)

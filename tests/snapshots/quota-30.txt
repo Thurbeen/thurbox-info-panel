@@ -1,4 +1,4 @@
-  Quota left          3m ago
+  QUOTA LEFT ──────── 3m ago
   claude
     session             ↻ 3h
     ━━━━━━━━━━━━━━━────  80%

@@ -69,9 +69,9 @@ end
 local function quota_section(lines)
   local out, inside = {}, false
   for _, line in ipairs(lines) do
-    if line:find("^  Quota") then
+    if line:find("^  QUOTA") then
       inside = true
-    elseif inside and line:find("^─") then
+    elseif inside and line == "" then
       break
     end
     if inside then
