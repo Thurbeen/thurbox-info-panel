@@ -1,4 +1,3 @@
--- JSON decoder adapted from thurbox-auto-continue (MIT).
 local quota = {}
 quota.MAX_DEPTH = 32
 
