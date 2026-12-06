@@ -63,7 +63,7 @@ kept in `~/.config/thurbox/ui.json` under `settings`.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `info.lean` | `false` | Leaves out what a status line already shows: the cpu and mem tiles, the cost tile (a time tile takes its place), the model, the main repository and the `+`/`−` diff numbers |
+| `info.lean` | `false` | Leaves out what a status line already shows: the cpu and mem tiles, the cost tile (a time tile takes its place), the model, the main repository, the `+`/`−` diff numbers with the file count, and `↑`/`↓` ahead and behind |
 | `info.accounts` | `""` | Extra credential homes, one QUOTA lane each (see below) |
 
 `info.accounts` holds entries separated by `;`, each
@@ -185,6 +185,10 @@ It writes no `store` key and exposes no file or CLI.
 
 - `info.lean` does not know what a status line actually shows: on a narrow
   terminal, a fact the status line dropped is then on neither.
+- An extra `claude:` home is read from `<home>/.credentials.json` only. On
+  macOS, a login kept only in the Keychain reads `logged out`.
+- A change to `info.accounts` shows once the cached quota answer is a minute
+  old.
 
 ## Develop
 

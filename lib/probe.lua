@@ -4,8 +4,8 @@
 --- the HTTP code, `missing <tool>`, `keyonly` for a key whose provider has
 --- no quota API, or `nologin` for an extra account home with no credential.
 --- `info_accounts`, when the caller sets it, lists extra homes as
---- `<provider>|<name>|<home>` words; each answers as `@@<provider>@<name>`. Tokens reach curl only on its standard input (`-K -`), never
---- in an argument. Holds no single quote, so it can travel single-quoted to
+--- `<provider>|<name>|<home>` words; each answers as `@@<provider>@<name>`.
+--- Tokens reach curl only on its standard input (`-K -`), never in an argument. Holds no single quote, so it can travel single-quoted to
 --- another machine.
 return [==[
 has() { command -v "$1" >/dev/null 2>&1; }

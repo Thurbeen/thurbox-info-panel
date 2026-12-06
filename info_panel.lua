@@ -1103,7 +1103,7 @@ return {
   settings = {
     {
       id = "lean",
-      desc = "leave out machine load, cost, model, main repository and diff numbers",
+      desc = "leave out machine load, cost, model, main repository, diff numbers and ahead/behind",
       default = false,
     },
     {
