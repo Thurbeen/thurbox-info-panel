@@ -6,7 +6,7 @@ OUT="${1:-$(cd "$(dirname "$0")/.." && pwd)/.demo}"
 NAME="${NAME:-demo}"
 COLS="${COLS:-140}"
 ROWS="${ROWS:-34}"
-INFO_COLS="${INFO_COLS:-44}"
+INFO_COLS="${INFO_COLS:-38}"
 
 missing=
 for tool in asciinema agg ffmpeg tmux git python3 thurbox thurbox-cli fleet; do
