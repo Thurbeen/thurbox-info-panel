@@ -578,15 +578,16 @@ local function tiles_card(tiles, width)
   local room = card_width(width)
   local lines = {}
   for _, entry in ipairs(tiles) do
-    local spans = {
-      { text = " " .. entry.label .. " ", style = { fg = theme.muted } },
-      { text = entry.value.text, style = entry.value.style },
-    }
-    local detail = entry.detail and entry.detail(room) or {}
-    if #detail > 0 then
-      spans = joined(spans, { { text = "  " } }, detail)
+    local value = { text = entry.value.text, style = entry.value.style }
+    local label = { text = " " .. entry.label .. " ", style = { fg = theme.muted } }
+    if cols({ label, value }) > room then
+      label.text = " "
     end
-    lines[#lines + 1] = clip(spans, room)
+    lines[#lines + 1] = clip({ label, value }, room)
+    local detail = entry.detail and entry.detail(room - STACKED_INDENT) or {}
+    if #detail > 0 then
+      lines[#lines + 1] = clip(joined({ { text = string.rep(" ", STACKED_INDENT) } }, detail), room)
+    end
   end
   return card("agent", theme.muted, lines)
 end

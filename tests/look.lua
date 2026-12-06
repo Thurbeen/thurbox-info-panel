@@ -244,11 +244,18 @@ check("every line fits its own card at 19-80 columns, big numbers", function()
   end
 end)
 
-check("agent numbers stay at narrow widths", function()
-  local lines = render({}, 24)
-  assert(find(lines, "72%%"), "ctx lost at 24 columns")
-  assert(find(lines, "%$0%.42"), "cost lost at 24 columns")
-  assert(find(lines, "12k"), "tokens lost at 24 columns")
+check("agent numbers stay whole at narrow widths", function()
+  for width = 19, 30 do
+    local lines = render({}, width)
+    local at = " @" .. width
+    assert(find(lines, "72%%"), "ctx lost" .. at)
+    assert(find(lines, "%$0%.42"), "cost lost" .. at)
+    assert(find(lines, "12k↓"), "tokens lost" .. at)
+    local ctx = find(lines, "72%%")
+    assert(not ctx:find("▰") or ctx:find("▱"), "a 72% gauge drawn full" .. at .. ": " .. ctx)
+    local added = find(lines, "%+7")
+    assert(not added or added:find("−3"), "lines added without removed" .. at .. ": " .. added)
+  end
 end)
 
 check("no providers and no session fit a 19-column panel", function()
