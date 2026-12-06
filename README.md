@@ -198,9 +198,10 @@ It writes no `store` key and exposes no file or CLI.
 - `INFO_PANEL_CORE_BIN=<dir with thurbox and thurbox-cli>` makes the gate also
   run the remote-host smoke test.
 - `lua dev/preview.lua .cache/check/ui 38 full` prints a plain-text preview.
-- `extension/` is a once-a-minute refresh for thurbox 2 only.
+- `node extension/refresh.mjs` runs `info.quota.refresh` in every running
+  interface. `extension.toml` schedules it once a minute as a thurbox 2
+  extension; thurbox 3 has no extensions, so this mod cannot use it.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The JSON decoder is adapted from
-[thurbox-auto-continue](https://github.com/Thurbeen/thurbox-auto-continue) (MIT).
+MIT. See [LICENSE](LICENSE).
