@@ -99,6 +99,7 @@ local function snapshot(mods)
   }
   thurbox.runs = { quota = { state = "done", status = 0, ok = true, stdout = SEVERAL } }
   run = function() end
+  return thurbox
 end
 
 local function render(mods, width, height)
@@ -187,6 +188,76 @@ end)
 check("a failed modeline does not hide anything", function()
   local _, titles = render({ { name = "modeline", state = "failed", error = "boom" } }, 38)
   assert(has_title(titles, "^ ?cpu ?$"), "machine tiles hidden by a broken modeline")
+end)
+
+local function overflows(node, room, out)
+  if node.frame and node.frame.title then
+    local title = spans_text(node.frame.title)
+    local right = spans_text((node.frame.overlay or {}).top_right)
+    if text.width(title) + text.width(right) > room then
+      out[#out + 1] = title .. right .. " in " .. room
+    end
+    room = room - 2
+  end
+  if node.type == "text" and type(node.text) == "table" then
+    for _, line in ipairs(node.text) do
+      local s = spans_text(line)
+      if text.width(s) > room then
+        out[#out + 1] = string.format("%q in %d", s, room)
+      end
+    end
+  end
+  local children = node.children or {}
+  if node.axis == "horizontal" then
+    local left = room
+    for i, child in ipairs(children) do
+      local cols = child.len or math.floor(left / (#children - i + 1))
+      overflows(child, cols, out)
+      left = left - cols
+    end
+  else
+    for _, child in ipairs(children) do
+      overflows(child, room, out)
+    end
+  end
+  return out
+end
+
+check("every line fits its own card at 19-80 columns, big numbers", function()
+  for width = 19, 80 do
+    for _, mods in ipairs({ {}, { { name = "modeline", state = "drawn" } } }) do
+      local world = snapshot(mods)
+      local agent = world.metrics.sessions.demo.agent
+      agent.input_tokens, agent.output_tokens = 285000, 12000
+      agent.lines_added, agent.lines_removed = 1234, 567
+      agent.api_duration_ms = 4521000
+      world.sessions[1].base_branch = "release/2026-12-hotfix-for-osc52"
+      world.automations = {
+        { name = "renovate-weekly", schedule = "0 3 * * 1", enabled = true },
+        { name = "tick", schedule = "*/10 * * * *", enabled = true },
+      }
+      local pane = dofile("info_panel.lua")
+      local tree = pane.render({ width = width, height = 400 })
+      local bad = overflows(tree, width, {})
+      assert(#bad == 0, "width " .. width .. ": " .. table.concat(bad, "; "))
+    end
+  end
+end)
+
+check("agent numbers stay at narrow widths", function()
+  local lines = render({}, 24)
+  assert(find(lines, "72%%"), "ctx lost at 24 columns")
+  assert(find(lines, "%$0%.42"), "cost lost at 24 columns")
+  assert(find(lines, "12k"), "tokens lost at 24 columns")
+end)
+
+check("no providers and no session fit a 19-column panel", function()
+  local world = snapshot({})
+  store = { selected = "none" }
+  world.runs.quota.stdout = "@@at 1791374400\n"
+  local tree = dofile("info_panel.lua").render({ width = 19, height = 200 })
+  local bad = overflows(tree, 19, {})
+  assert(#bad == 0, table.concat(bad, "; "))
 end)
 
 check("key hint on the bottom border", function()

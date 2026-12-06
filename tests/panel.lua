@@ -213,7 +213,6 @@ for width = 19, 36 do
       end
     end
     contains(s, "wk")
-    -- A countdown is never cut to keep more of a label.
     if width >= 20 then
       contains(s, " 5d")
     end

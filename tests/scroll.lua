@@ -198,6 +198,11 @@ local function sweep(pane, width, height, down, up, label)
   frame(pane, width, height)
   local body = body_of(pane.render({ width = width, height = height }))
   assert(body.below == 0, label .. " never reached the last component")
+  local bottom = frame(pane, width, height)
+  assert(
+    height < 5 or unframed(bottom[#bottom]) == unframed(all[#all]),
+    label .. " never drew the last line"
+  )
   for _ = 1, #all * 4 + 10 do
     up()
   end

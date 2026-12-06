@@ -443,8 +443,10 @@ local function wrapped(text, style, room, out)
 end
 
 local function compact_tokens(count)
-  if count >= 1000000 then
-    return string.format("%.0fM", count / 1000000)
+  if not count then
+    return "-"
+  elseif count >= 1000000 then
+    return string.format("%.1fM", count / 1000000)
   elseif count >= 1000 then
     return string.format("%.0fk", count / 1000)
   end
@@ -506,7 +508,8 @@ local function session_lines(session, own, room, beside_modeline)
     lines[#lines + 1] = clip({ { text = " " .. repo, style = { fg = theme.branch } } }, room)
   end
   if session.base_branch and session.base_branch ~= session.branch then
-    lines[#lines + 1] = { { text = " base " .. session.base_branch, style = { fg = theme.muted } } }
+    lines[#lines + 1] =
+      clip({ { text = " base " .. session.base_branch, style = { fg = theme.muted } } }, room)
   end
   local git = session.git
   if git then
@@ -563,9 +566,29 @@ local function session_card(session, own, width, beside_modeline)
 end
 
 local function tile(label, value, detail, cols)
-  local lines = { { { text = " " .. value.text, style = value.style } } }
-  lines[2] = detail and joined({ { text = " " } }, detail) or { { text = "" } }
-  return card(label, theme.muted, lines, nil, cols)
+  local room = cols - CARD_BORDERS
+  local lines = {
+    clip({ { text = " " .. value.text, style = value.style } }, room),
+    detail and clip(joined({ { text = " " } }, detail), room) or { { text = "" } },
+  }
+  return card(fit_columns(label, room - 2), theme.muted, lines, nil, cols)
+end
+
+local function tiles_card(tiles, width)
+  local room = card_width(width)
+  local lines = {}
+  for _, entry in ipairs(tiles) do
+    local spans = {
+      { text = " " .. entry.label .. " ", style = { fg = theme.muted } },
+      { text = entry.value.text, style = entry.value.style },
+    }
+    local detail = entry.detail and entry.detail(room) or {}
+    if #detail > 0 then
+      spans = joined(spans, { { text = "  " } }, detail)
+    end
+    lines[#lines + 1] = clip(spans, room)
+  end
+  return card("agent", theme.muted, lines)
 end
 
 local function tiles_row(tiles, width)
@@ -629,9 +652,7 @@ local function agent_tiles(m, width, beside_modeline)
     tiles[#tiles + 1] = {
       label = "tokens",
       value = {
-        text = compact_tokens(m.input_tokens or 0) .. "↓ " .. compact_tokens(
-          m.output_tokens or 0
-        ) .. "↑",
+        text = compact_tokens(m.input_tokens) .. "↓ " .. compact_tokens(m.output_tokens) .. "↑",
         style = { fg = theme.text, bold = true },
       },
       detail = function()
@@ -644,7 +665,7 @@ local function agent_tiles(m, width, beside_modeline)
     }
   end
   if #tiles > 0 and inner_width(width) / #tiles < TILE_MIN then
-    return nil
+    return tiles_card(tiles, width)
   end
   return tiles_row(tiles, width)
 end
@@ -722,7 +743,9 @@ local function quota_lines(reading, room, now)
     return lines
   end
   if #reading.rows == 0 then
-    return { { { text = " no configured providers", style = { fg = theme.muted } } } }
+    local lines = {}
+    wrapped("no configured providers", { fg = theme.muted }, room - 1, lines)
+    return lines
   end
   local numbers = PERCENT_COLS + RESET_COLS
   local inline = room - (PROVIDER_COLS + 2) - (WINDOW_COLS + 1) - numbers >= BAR_MIN
@@ -882,7 +905,7 @@ local function automations_card(automations, width)
       { text = string.format(" +%d more", #live - AUTOMATION_ROWS), style = { fg = theme.muted } },
     }
   end
-  return card("AUTOMATIONS · " .. #live, theme.accent, lines)
+  return card(fit_columns("AUTOMATIONS · " .. #live, room - 2), theme.accent, lines)
 end
 
 local function scroll(lines)
@@ -989,7 +1012,14 @@ local function body(width)
       add(agent_tiles(own.agent, width, beside_modeline))
     end
   else
-    add(line({ { text = " no session selected", style = { fg = theme.muted } } }))
+    add(
+      line(
+        clip(
+          { { text = " no session selected", style = { fg = theme.muted } } },
+          inner_width(width)
+        )
+      )
+    )
   end
 
   add(quota_card(quota_reading(), width, "QUOTA"))

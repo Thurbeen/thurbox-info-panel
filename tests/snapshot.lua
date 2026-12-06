@@ -1,10 +1,3 @@
--- Render snapshots of the quota card for one fixed reading.
---
--- Usage: lua tests/snapshot.lua <thurbox-ui-dir> [--update]
---
--- The QUOTA card, title and overlay first, is compared line for line with
--- tests/snapshots/quota-<width>.txt.
--- `--update` rewrites those files instead; review the diff before committing.
 local UI = assert(arg[1], "pass a Thurbox ui/ directory")
 state = {}
 local UPDATE = arg[2] == "--update"
