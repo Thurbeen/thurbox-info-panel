@@ -192,9 +192,10 @@ It writes no `store` key and exposes no file or CLI.
 
 ## Develop
 
-- `bash scripts/check.sh` runs StyLua, Selene, rumdl, the Lua tests and a tmux
-  smoke test. It needs Python 3, Node.js, Lua 5.4 or later, thurbox, tmux,
-  StyLua, Selene and rumdl on `PATH`.
+- `bash scripts/check.sh` runs `tests/independence.sh` (this mod reaches no
+  other mod), StyLua, Selene, rumdl, the Lua tests and a tmux smoke test. It
+  needs Python 3, Node.js, Lua 5.4 or later, thurbox, tmux, StyLua, Selene and
+  rumdl on `PATH`.
 - `INFO_PANEL_CORE_BIN=<dir with thurbox and thurbox-cli>` makes the gate also
   run the remote-host smoke test.
 - `lua dev/preview.lua .cache/check/ui 38 full` prints a plain-text preview.
