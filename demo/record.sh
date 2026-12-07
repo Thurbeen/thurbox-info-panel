@@ -106,7 +106,7 @@ source = "local run = function() end\n" + source.replace(
 open(pane, "w").write(source)
 MOCK
 printf '[features]\nversion_check = false\nauto_update = false\nnotifications = false\n' >"$TB/config/settings.toml"
-printf '{"theme": "%s"}\n' "${THEME:-doom}" >"$TB/config/interface.json"
+printf '{"theme": "doom"}\n' >"$TB/config/interface.json"
 if [ -n "${LEAN:-}" ]; then
   printf '{"settings": {"info.lean": true}}\n' >"$TB/config/ui.json"
 fi
