@@ -29,11 +29,12 @@ Then check it:
 thurbox-cli mod check
 ```
 
-The column starts hidden: press F2 to show it. To read quotas, trust the pane
-to run commands: Settings (`Ctrl+,`) → `]` → select the info-panel file → `t`.
-Until then the QUOTA card says **trust run in Interface settings**.
+The column starts hidden: press F2 to show it. The pane holds the `run`
+capability it declares as soon as it loads, so quotas need no trust step.
 
 `thurbox-cli mod update` fetches a newer version.
+
+`RECIPE.md` tells the agent that installs the mod what it needs and offers.
 
 ## Keys and palette actions
 
@@ -193,7 +194,8 @@ It writes no `store` key and exposes no file or CLI.
 ## Develop
 
 - `bash scripts/check.sh` runs `tests/independence.sh` (no other mod or quota
-  CLI named, and an `## Interface` section kept), `tests/media.sh` (no media
+  CLI named, and an `## Interface` section kept), `tests/recipe.sh` (mod.toml's
+  `[agent]` and `RECIPE.md` follow thurbox's recipe contract), `tests/media.sh` (no media
   committed, and `demo/record.sh` records in the Doom theme), StyLua, Selene,
   rumdl, the Lua tests and a tmux smoke test. It needs Python 3, Node.js, Lua
   5.4 or later, thurbox, tmux, StyLua, Selene and rumdl on `PATH`.
