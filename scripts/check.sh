@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 UI=${UI:-.cache/check/ui}
 bash tests/independence.sh
+bash tests/recipe.sh
 bash tests/media.sh
 python3 scripts/interface.py .cache/check
 stylua --check info_panel.lua lib dev tests
