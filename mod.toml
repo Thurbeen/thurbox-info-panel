@@ -1,6 +1,6 @@
 name = "info-panel"
 description = "Session, git, agent, account quota and system readouts"
-version = "v0.5.1"
+version = "v0.5.2"
 requires_thurbox = ">=3.38.0"
 
 pane = { source = "info_panel.lua", path = "mods/30_info_panel.lua" }
